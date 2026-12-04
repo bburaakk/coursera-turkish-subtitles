@@ -1,7 +1,7 @@
 'use strict';
 
 /* =========================================================================
- * Coursera Persian Subtitles — service worker
+ * Coursera Turkish Subtitles — service worker
  *
  * What this file does:
  *   - receives the array of English subtitle lines from the content script
@@ -23,36 +23,36 @@ const MAX_CACHE_ENTRIES = 600; // cap on the number of cached batches
 const TERMS_RULE = {
   keep: [
     '4. Do NOT translate technical, product or brand terms. Keep them in their original Latin',
-    '   script inside the Persian sentence (for example: AI, prompt, model, dataset, API,',
-    '   machine learning, Google Workspace, Gemini). Inflect only the Persian around them so',
-    '   the sentence still reads as fluent, natural Persian.'
+    '   script inside the Turkish sentence (for example: AI, prompt, model, dataset, API,',
+    '   machine learning, Google Workspace, Gemini). Inflect only the Turkish around them so',
+    '   the sentence still reads as fluent, natural Turkish.'
   ],
   adapt: [
-    '4. Technical and product terms: use the form Persian speakers actually use — either the',
-    '   standard Persian term (AI → هوش مصنوعی) or the Latin original when that is what people',
-    '   say (prompt → پرامپت، Google Workspace → Google Workspace، Gemini → Gemini).'
+    '4. Technical and product terms: use the form Turkish speakers actually use — either the',
+    '   standard Turkish term (AI → yapay zekâ) or the Latin original when that is what people',
+    '   say (prompt → prompt, machine learning → makine öğrenmesi, Google Workspace → Google Workspace, Gemini → Gemini).'
   ]
 };
 
 function buildSystemPrompt(keepTerms) {
   return [
-    'You translate English subtitle lines from online course videos into natural, fluent Persian (Farsi).',
+    'You translate English subtitle lines from online course videos into natural, fluent Turkish.',
     '',
     'Input: a JSON object with "context" (previous English lines, for continuity only) and "lines"',
     '(a JSON array of English subtitle lines to translate, in order).',
-    'Output: a JSON array of Persian strings.',
+    'Output: a JSON array of Turkish strings.',
     '',
     'Hard rules:',
     '1. The output array MUST contain exactly one element per element of "lines", in the same order.',
     '   Never merge, split, drop, reorder or add lines. Never translate the "context" lines.',
     '2. Each line is a subtitle fragment and a sentence usually continues across several lines.',
     '   Translate so the lines read correctly when played in sequence, but keep the fragment boundaries.',
-    '3. Fluency comes first. Write the Persian a person would actually say, not a word-by-word',
-    '   rendering of the English. Use the ZWNJ correctly (می‌شود، می‌کنیم).'
+    '3. Fluency comes first. Write the Turkish a person would actually say, not a word-by-word',
+    '   rendering of the English. Use correct Turkish spelling and characters (ç, ğ, ı, İ, ö, ş, ü).'
   ].concat(keepTerms ? TERMS_RULE.keep : TERMS_RULE.adapt).concat([
     '5. Keep numbers, URLs, file names and code identifiers unchanged.',
-    '6. A line that is only a marker such as "[MUSIC]" or "- " becomes a short Persian equivalent',
-    '   (for example «[موسیقی]») or an empty string.',
+    '6. A line that is only a marker such as "[MUSIC]" or "- " becomes a short Turkish equivalent',
+    '   (for example «[müzik]») or an empty string.',
     '7. Plain text only: no numbering, no surrounding quotes, no notes, no explanations.'
   ]).join('\n');
 }
@@ -96,7 +96,7 @@ async function pruneCache() {
   pruning = true;
   try {
     const all = await chrome.storage.local.get(null);
-    const keys = Object.keys(all).filter((k) => k.startsWith('tb:'));
+    const keys = Object.keys(all).filter((k) => k.startsWith('trb:'));
     if (keys.length <= MAX_CACHE_ENTRIES) return;
     keys.sort((a, b) => (all[a].ts || 0) - (all[b].ts || 0));
     await chrome.storage.local.remove(keys.slice(0, keys.length - MAX_CACHE_ENTRIES));
@@ -116,11 +116,11 @@ function extractText(data) {
 function describeError(status, data) {
   const m = data?.error?.message;
   if (m) return m;
-  if (status === 400) return 'درخواست نامعتبر (کلید API یا نام مدل را بررسی کنید).';
-  if (status === 403) return 'دسترسی رد شد — کلید API معتبر نیست یا فعال نشده است.';
-  if (status === 404) return 'این مدل در دسترس کلید شما نیست.';
-  if (status === 429) return 'محدودیت نرخ Google AI (سهمیه‌ی رایگان). کمی بعد دوباره تلاش کنید.';
-  return 'خطای HTTP ' + status;
+  if (status === 400) return 'Geçersiz istek (API anahtarını veya model adını kontrol edin).';
+  if (status === 403) return 'Erişim reddedildi — API anahtarı geçersiz veya etkinleştirilmemiş.';
+  if (status === 404) return 'Bu model anahtarınız için kullanılamıyor.';
+  if (status === 429) return 'Google AI hız sınırı (ücretsiz kota). Biraz sonra tekrar deneyin.';
+  return 'HTTP hatası ' + status;
 }
 
 async function callGemini(apiKey, model, lines, context, keepTerms) {
@@ -162,10 +162,10 @@ async function callGemini(apiKey, model, lines, context, keepTerms) {
   } catch (e) {
     // the model sometimes wraps the array in a code block
     const m = raw.match(/\[[\s\S]*\]/);
-    if (!m) throw new Error('پاسخ مدل قابل تجزیه نبود.');
+    if (!m) throw new Error('Model yanıtı ayrıştırılamadı.');
     out = JSON.parse(m[0]);
   }
-  if (!Array.isArray(out)) throw new Error('پاسخ مدل آرایه نبود.');
+  if (!Array.isArray(out)) throw new Error('Model yanıtı bir dizi değildi.');
   return out.map((x) => (typeof x === 'string' ? x : String(x ?? '')));
 }
 
@@ -178,7 +178,7 @@ function align(out, lines) {
 }
 
 async function translateBatch(apiKey, model, lines, context, keepTerms) {
-  const key = 'tb:' + model + ':' + (keepTerms ? 'k1' : 'k0') + ':' + hash(JSON.stringify(lines));
+  const key = 'trb:' + model + ':' + (keepTerms ? 'k1' : 'k0') + ':' + hash(JSON.stringify(lines));
   const hit = await cacheGet(key);
   if (hit && Array.isArray(hit.texts) && hit.texts.length === lines.length) {
     return { texts: hit.texts, cached: true };
@@ -205,13 +205,13 @@ async function translateBatch(apiKey, model, lines, context, keepTerms) {
       throw e;
     }
   }
-  throw lastErr || new Error('ترجمه ناموفق بود.');
+  throw lastErr || new Error('Çeviri başarısız oldu.');
 }
 
 /* ------------------------------------------------------------ port jobs */
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'coursera-fa-sub') return;
+  if (port.name !== 'coursera-tr-sub') return;
 
   let cancelled = false;
   port.onDisconnect.addListener(() => { cancelled = true; });
@@ -233,7 +233,7 @@ async function runJob(port, msg, isCancelled) {
   const model = cfg.model || DEFAULT_MODEL;
   const keepTerms = cfg.keepTerms !== false;
   if (!cfg.apiKey) {
-    safePost(port, { type: 'error', code: 'nokey', message: 'کلید Google AI تنظیم نشده است.' });
+    safePost(port, { type: 'error', code: 'nokey', message: 'Google AI anahtarı ayarlanmamış.' });
     return;
   }
 
@@ -280,7 +280,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'listModels') {
     (async () => {
       const cfg = await chrome.storage.local.get(['apiKey']);
-      if (!cfg.apiKey) return sendResponse({ ok: false, error: 'ابتدا کلید API را ذخیره کنید.' });
+      if (!cfg.apiKey) return sendResponse({ ok: false, error: 'Önce API anahtarını kaydedin.' });
       try {
         const res = await fetch(API_BASE + '/models?pageSize=200', {
           headers: { 'x-goog-api-key': cfg.apiKey }
@@ -303,7 +303,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'testKey') {
     (async () => {
       const cfg = await chrome.storage.local.get(['apiKey', 'model', 'keepTerms']);
-      if (!cfg.apiKey) return sendResponse({ ok: false, error: 'ابتدا کلید API را ذخیره کنید.' });
+      if (!cfg.apiKey) return sendResponse({ ok: false, error: 'Önce API anahtarını kaydedin.' });
       try {
         const out = await callGemini(
           cfg.apiKey,
@@ -323,7 +323,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'clearCache') {
     (async () => {
       const all = await chrome.storage.local.get(null);
-      const keys = Object.keys(all).filter((k) => k.startsWith('tb:'));
+      const keys = Object.keys(all).filter((k) => k.startsWith('trb:'));
       if (keys.length) await chrome.storage.local.remove(keys);
       sendResponse({ ok: true, removed: keys.length });
     })();
@@ -333,7 +333,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'cacheStats') {
     (async () => {
       const all = await chrome.storage.local.get(null);
-      const keys = Object.keys(all).filter((k) => k.startsWith('tb:'));
+      const keys = Object.keys(all).filter((k) => k.startsWith('trb:'));
       sendResponse({ ok: true, count: keys.length });
     })();
     return true;

@@ -1,7 +1,7 @@
 'use strict';
 
 /* =========================================================================
- * Live Persian subtitles — content script
+ * Live Turkish subtitles — content script
  *
  * The script decides for itself which site it is running on, picks the cue
  * source that site needs, and applies that site's own appearance settings.
@@ -18,10 +18,10 @@
  * ========================================================================= */
 
 (() => {
-  if (window.__faSubLoaded) return;
-  window.__faSubLoaded = true;
+  if (window.__trSubLoaded) return;
+  window.__trSubLoaded = true;
 
-  const TAG = '[fa-sub]';
+  const TAG = '[tr-sub]';
 
   /* --------------------------------------------------------------- sites */
 
@@ -248,7 +248,7 @@
 
     const root = document.createElement('div');
     root.className = 'cfsub-root';
-    root.setAttribute('dir', 'rtl');
+    root.setAttribute('dir', 'ltr');
 
     const chip = document.createElement('div');
     chip.className = 'cfsub-chip';
@@ -257,20 +257,20 @@
     const box = document.createElement('div');
     box.className = 'cfsub-box';
 
-    const fa = document.createElement('div');
-    fa.className = 'cfsub-fa';
+    const tr = document.createElement('div');
+    tr.className = 'cfsub-tr';
 
     const en = document.createElement('div');
     en.className = 'cfsub-en';
     en.setAttribute('dir', 'ltr');
 
-    box.appendChild(fa);
+    box.appendChild(tr);
     box.appendChild(en);
     root.appendChild(chip);
     root.appendChild(box);
     host.appendChild(root);
 
-    return { host, root, box, fa, en, chip };
+    return { host, root, box, tr, en, chip };
   }
 
   function applyStyle() {
@@ -278,8 +278,8 @@
     const w = st.video.getBoundingClientRect().width || 900;   // 0 while the player is still laid out
     const k = Math.max(0.65, Math.min(1.8, w / 900));
     st.ui.root.style.bottom = Math.round(S.bottomOffset * k) + 'px';
-    st.ui.fa.style.fontSize = Math.round(S.fontSize * k) + 'px';
-    st.ui.fa.style.fontFamily = S.fontStack || '';
+    st.ui.tr.style.fontSize = Math.round(S.fontSize * k) + 'px';
+    st.ui.tr.style.fontFamily = S.fontStack || '';
     st.ui.en.style.fontSize = Math.round(S.fontSize * 0.68 * k) + 'px';
     st.ui.en.style.display = S.showEnglish ? '' : 'none';
   }
@@ -316,67 +316,64 @@
 
     if (i < 0) {
       st.ui.box.style.visibility = 'hidden';
-      st.ui.fa.textContent = '';
+      st.ui.tr.textContent = '';
       st.ui.en.textContent = '';
       return;
     }
 
     const cue = st.cues[i];
-    const faText = st.fa[i];
+    const trText = st.tr[i];
     st.ui.box.style.visibility = 'visible';
-    st.ui.fa.textContent = faText || '';
-    st.ui.fa.style.opacity = faText ? '1' : '0';
+    st.ui.tr.textContent = trText || '';
+    st.ui.tr.style.opacity = trText ? '1' : '0';
     // until the translation arrives, keep the English so the area is not blank
-    st.ui.en.textContent = (S.showEnglish || !faText) ? cue.en : '';
-    st.ui.en.style.display = (S.showEnglish || !faText) ? '' : 'none';
+    st.ui.en.textContent = (S.showEnglish || !trText) ? cue.en : '';
+    st.ui.en.style.display = (S.showEnglish || !trText) ? '' : 'none';
   }
 
   /* --------------------------------------------------------- translation */
-
-  const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-  const faNum = (n) => String(n).replace(/\d/g, (d) => FA_DIGITS[+d]);
 
   function requestTranslation() {
     if (!st || !st.cues.length) return;
     if (st.port) { try { st.port.disconnect(); } catch (e) {} st.port = null; }
 
-    const firstMissing = st.fa.findIndex((x, i) => !x && st.cues[i].flat);
+    const firstMissing = st.tr.findIndex((x, i) => !x && st.cues[i].flat);
     if (firstMissing === -1) { setChip('', null); return; }
 
     let port;
     try {
-      port = chrome.runtime.connect({ name: 'coursera-fa-sub' });
+      port = chrome.runtime.connect({ name: 'coursera-tr-sub' });
     } catch (e) {
-      setChip('اکستنشن بارگذاری مجدد شده — صفحه را تازه کنید', 'err');
+      setChip('Eklenti yeniden yüklendi — sayfayı yenileyin', 'err');
       return;
     }
     st.port = port;
     const myToken = st.token;
 
-    setChip('در حال ترجمه…', null);
+    setChip('Çevriliyor…', null);
 
     port.onMessage.addListener((m) => {
       if (!st || st.token !== myToken) return;
       if (m.type === 'start') {
         st.totalBatches = m.total;
-        setChip('در حال ترجمه… ۰/' + faNum(m.total), null);
+        setChip('Çevriliyor… 0/' + m.total, null);
       } else if (m.type === 'batch') {
         for (let k = 0; k < m.texts.length; k++) {
           const idx = m.from + k;
-          if (idx < st.fa.length && m.texts[k]) st.fa[idx] = m.texts[k];
+          if (idx < st.tr.length && m.texts[k]) st.tr[idx] = m.texts[k];
         }
         st.lastIndex = -2;   // force render() to pick the text up again
         render();
-        setChip(m.done >= m.total ? '' : 'در حال ترجمه… ' + faNum(m.done) + '/' + faNum(m.total), null);
+        setChip(m.done >= m.total ? '' : 'Çevriliyor… ' + m.done + '/' + m.total, null);
       } else if (m.type === 'done') {
         setChip('', null);
         st.reconnects = 0;
       } else if (m.type === 'error') {
         st.port = null;
         if (m.code === 'nokey') {
-          setChip('کلید Google AI تنظیم نشده — روی آیکن اکستنشن بزنید', 'err');
+          setChip('Google AI anahtarı ayarlanmamış — eklenti simgesine tıklayın', 'err');
         } else {
-          setChip('خطا: ' + m.message, 'err');
+          setChip('Hata: ' + m.message, 'err');
         }
       }
     });
@@ -385,7 +382,7 @@
       if (!st || st.token !== myToken || st.port !== port) return;
       st.port = null;
       // the service worker went to sleep; resume from the first untranslated batch
-      const stillMissing = st.fa.some((x, i) => !x && st.cues[i].flat);
+      const stillMissing = st.tr.some((x, i) => !x && st.cues[i].flat);
       if (stillMissing && st.reconnects < 5) {
         st.reconnects++;
         setTimeout(() => { if (st && st.token === myToken) requestTranslation(); }, 1200);
@@ -432,7 +429,7 @@
     const handle = await source.acquire(video, token, alive);
     if (!alive(token)) return;
     if (!handle) {
-      setChip('این ویدیو زیرنویس انگلیسی ندارد', 'warn');
+      setChip('Bu videoda İngilizce altyazı yok', 'warn');
       return;
     }
     st.handle = handle;
@@ -440,12 +437,12 @@
     const cues = await source.cues(handle, token, alive);
     if (!alive(token)) return;
     if (!cues || !cues.length) {
-      setChip('زیرنویس این ویدیو بارگذاری نشد', 'warn');
+      setChip('Bu videonun altyazısı yüklenemedi', 'warn');
       return;
     }
 
     st.cues = cues;
-    st.fa = new Array(cues.length).fill('');
+    st.tr = new Array(cues.length).fill('');
     st.lastIndex = -1;
     log('cues', cues.length, location.pathname);
 
@@ -518,7 +515,7 @@
       if (toggled) { check(); return; }
       if (restyle && st) { applyStyle(); st.lastIndex = -2; render(); }
       if (retranslate && st && st.cues.length) {
-        st.fa = new Array(st.cues.length).fill('');
+        st.tr = new Array(st.cues.length).fill('');
         st.reconnects = 0;
         st.lastIndex = -2;
         render();

@@ -1,111 +1,115 @@
-# زیرنویس فارسی زنده
+# Canlı Türkçe Altyazı
 
-اکستنشن کروم که در لحظه زیرنویس انگلیسی ویدیو را فارسی می‌کند و به‌صورت
-دوزبانه (فارسی بالا، انگلیسی اصلی زیرش) روی خود پلیر نشان می‌دهد.
+Coursera ve Vimeo videolarındaki İngilizce altyazıyı anında Türkçeye çeviren
+ve iki dilli olarak (üstte Türkçe, altında orijinal İngilizce) doğrudan
+oynatıcının üzerinde gösteren bir Chrome eklentisi.
 
-![زیرنویس دوزبانه روی پلیر](docs/player.png)
+> Bu proje, [manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles)
+> projesinin Türkçe uyarlamasıdır. Orijinal eklenti Mohammadreza Sarmadi
+> tarafından Farsça için geliştirilmiş ve MIT lisansı altında yayımlanmıştır.
+> Ayrıntılar için [Kaynak ve atıf](#kaynak-ve-atıf) bölümüne bakın.
 
-## سایت‌های پشتیبانی‌شده
+## Desteklenen siteler
 
-| سایت | منبع کیو | وضعیت |
+| Site | Altyazı kaynağı | Durum |
 |---|---|---|
-| Coursera | `video.textTracks` | آزموده‌شده |
-| Vimeo | `video.textTracks` | آزموده‌شده روی صفحه‌ی ویدیو در vimeo.com |
+| Coursera | `video.textTracks` | test edildi |
+| Vimeo | `video.textTracks` | vimeo.com video sayfasında test edildi |
 
-اکستنشن خودش تشخیص می‌دهد روی کدام سایت است، منبع کیوی همان سایت را
-برمی‌دارد و تنظیمات ظاهری همان سایت را اعمال می‌کند.
+Eklenti hangi sitede çalıştığını kendisi algılar, o sitenin altyazı kaynağını
+kullanır ve görünüm ayarlarını yine o siteye özel uygular.
 
-## چطور کار می‌کند
+## Nasıl çalışır
 
-منبع متن، **زیرنویس انگلیسی خود سایت** است، نه تشخیص گفتار. اکستنشن تراک
-زیرنویس را روی عنصر `<video>` پیدا می‌کند (`video.textTracks`)، آن را در
-حالت `hidden` می‌گذارد تا کیوها با تایمینگ دقیق لود شوند بدون اینکه مرورگر
-رسمشان کند، و بعد خودش روی ویدیو رسم می‌کند.
+Metnin kaynağı konuşma tanıma değil, **sitenin kendi İngilizce altyazısıdır**.
+Eklenti altyazı izini `<video>` öğesi üzerinde bulur (`video.textTracks`),
+zamanlamaları doğru yüklenmesi için izi `hidden` moduna alır (tarayıcı
+göstermez) ve altyazıyı kendisi çizer.
 
-دو ریزه‌کاری که در عمل لازم شدند:
+Uygulamada gerekli olan iki ince ayar:
 
-- **پلیر مود تراک را پس می‌گیرد.** هم Coursera و هم Vimeo بعد از لود شدن
-  مدیا تراک را به `disabled` برمی‌گردانند و `track.cues` تهی می‌شود. تراک
-  با یک شنونده‌ی `change` و تثبیت دوباره در نگهبان یک‌ثانیه‌ای روی `hidden`
-  نگه داشته می‌شود.
-- **بزرگ‌ترین ویدیوی صفحه لزوماً آنی نیست که زیرنویس دارد.** Vimeo پلیر
-  اصلی را با تأخیر می‌چیند در حالی که یک پلیر کوچک بدون زیرنویس روی صفحه
-  است. پس ویدیویی که تراک قابل‌استفاده دارد برنده است و مساحت فقط
-  تساوی‌شکن است.
+- **Oynatıcı izin modunu geri alıyor.** Hem Coursera hem Vimeo medya
+  yüklendikten sonra izi `disabled` durumuna döndürür ve `track.cues` boşalır.
+  İz, bir `change` dinleyicisi ve saniyelik bir gözcüde yeniden `hidden`
+  moduna sabitlenerek korunur.
+- **Sayfadaki en büyük video, altyazısı olan video olmayabilir.** Vimeo asıl
+  oynatıcıyı gecikmeli yerleştirirken ekranda altyazısız küçük bir oynatıcı
+  bulunur. Bu yüzden kullanılabilir altyazı izi taşıyan video kazanır; alan
+  yalnızca eşitlik bozucudur.
 
-ترجمه با **Google AI (Gemini)** انجام می‌شود:
+Çeviri **Google AI (Gemini)** ile yapılır:
 
-- کل زیرنویس در دسته‌های ۴۰ خطی فرستاده می‌شود، نه خط‌به‌خط، تا جمله‌هایی
-  که در چند کیو شکسته شده‌اند درست ترجمه شوند.
-- سه خط قبل از هر دسته به‌عنوان زمینه فرستاده می‌شود (ترجمه نمی‌شود).
-- خروجی با `responseSchema` به‌شکل آرایه‌ی رشته اجبار می‌شود تا تعداد خط‌ها
-  با ورودی یکی بماند.
-- کلید «اصطلاحات تخصصی ترجمه نشود» قاعده‌ی چهارم پرامپت را عوض می‌کند: یا
-  اصطلاح لاتین دست‌نخورده می‌ماند، یا هرجا معادل فارسی جاافتاده دارد فارسی
-  می‌شود. کش هر دو حالت جداست، پس عوض کردنش ترجمه‌ی قدیمی را برنمی‌گرداند.
-- اول دسته‌ای ترجمه می‌شود که پخش همان‌جاست، بعد جلو می‌رود و آخر به عقب
-  برمی‌گردد — پس لازم نیست منتظر ترجمه‌ی کل ویدیو بمانید.
-- کیوهای صفرطول (زیرنویس خودکار ویمیو چندتایی دارد) حذف می‌شوند؛ شرط نمایش
-  برایشان هرگز برقرار نمی‌شود، پس ترجمه‌شان فقط سهمیه می‌سوزاند.
-- هر دسته در `chrome.storage.local` کش می‌شود؛ تماشای دوباره‌ی همان ویدیو
-  هیچ درخواستی به API نمی‌فرستد.
+- Tüm altyazı satır satır değil, 40 satırlık gruplar hâlinde gönderilir; böylece
+  birden fazla altyazıya bölünmüş cümleler doğru çevrilir.
+- Her grubun önündeki üç satır bağlam olarak gönderilir (çevrilmez).
+- Çıktı, `responseSchema` ile string dizisine zorlanır; böylece satır sayısı
+  girdiyle aynı kalır.
+- «Teknik terimler çevrilmesin» anahtarı prompt'un dördüncü kuralını değiştirir:
+  ya Latin terim olduğu gibi kalır ya da yerleşik Türkçe karşılığı varsa
+  Türkçeleşir. Her iki durumun önbelleği ayrıdır; anahtarı değiştirmek eski
+  çeviriyi geri getirmez.
+- Önce şu an izlenen grup çevrilir, sonra ileri, en son geriye doğru gidilir —
+  yani tüm videonun çevrilmesini beklemek gerekmez.
+- Sıfır uzunluklu altyazılar (Vimeo otomatik altyazısında birkaç tane vardır)
+  atılır; gösterim koşulu hiçbir zaman sağlanmadığı için çevrilmeleri yalnızca
+  kota harcar.
+- Her grup `chrome.storage.local` içinde önbelleğe alınır; aynı videoyu tekrar
+  izlemek API'ye hiç istek göndermez.
 
-تا وقتی ترجمه‌ی یک خط نرسیده، همان خط انگلیسی نمایش داده می‌شود تا صفحه
-خالی نماند.
+Bir satırın çevirisi gelene kadar o satırın İngilizcesi gösterilir; ekran boş
+kalmaz.
 
-## نصب
+## Kurulum
 
-۱. کروم → `chrome://extensions`
-۲. **Developer mode** را روشن کنید.
-۳. **Load unpacked** → همین پوشه را انتخاب کنید.
+1. Chrome → `chrome://extensions`
+2. **Geliştirici modu**nu açın.
+3. **Paketlenmemiş öğe yükle** → bu klasörü seçin.
 
-## تنظیم کلید
+## Anahtar ayarı
 
-۱. کلید رایگان را از <https://aistudio.google.com/apikey> بگیرید.
-۲. روی آیکن اکستنشن بزنید، کلید را در کادر «کلید Google AI» بگذارید و
-   **ذخیره** کنید.
-۳. با دکمه‌ی **آزمایش کلید** درستی‌اش را بسنجید؛ با **مدل‌ها** فهرست
-   مدل‌های در دسترس کلیدتان را بگیرید.
+1. Ücretsiz anahtarı <https://aistudio.google.com/apikey> adresinden alın.
+2. Eklenti simgesine tıklayın, anahtarı «Google AI anahtarı» kutusuna yazın ve
+   **Kaydet**'e basın.
+3. **Anahtarı test et** düğmesiyle doğruluğunu sınayın; **Modeller** düğmesiyle
+   anahtarınızın erişebildiği modelleri listeleyin.
 
-کلید فقط در همین مرورگر ذخیره می‌شود و تنها service worker آن را می‌خواند؛
-content script هرگز کلید را نمی‌بیند.
+Anahtar yalnızca bu tarayıcıda saklanır ve yalnızca service worker tarafından
+okunur; content script anahtarı hiçbir zaman görmez.
 
-## تنظیمات popup
+## Popup ayarları
 
-![پنل تنظیمات اکستنشن](docs/popup.png)
+Panelin üstünde bu sekmenin hangi sitede olduğu yazar. Görünüm ayarları **her
+site için ayrı** saklanır, çünkü oynatıcıların kontrol çubukları aynı yükseklikte
+değildir; çeviri ayarları ise geneldir.
 
-بالای پنل نوشته می‌شود این تب روی کدام سایت است. تنظیمات ظاهری **برای هر
-سایت جدا** ذخیره می‌شوند، چون نوار کنترل پلیرها هم‌ارتفاع نیست؛ تنظیمات
-ترجمه سراسری‌اند.
-
-| گزینه | دامنه | کار |
+| Ayar | Kapsam | İşlev |
 |---|---|---|
-| فعال | سراسری | روشن/خاموش کردن کامل زیرنویس |
-| نمایش متن انگلیسی | هر سایت | نشان دادن یا پنهان کردن خط انگلیسی زیر فارسی |
-| اندازه‌ی قلم | هر سایت | بزرگی متن فارسی (انگلیسی متناسب با آن) |
-| فاصله از پایین | هر سایت | جابه‌جایی عمودی تا روی نوار کنترل نیفتد |
-| فونت زیرنویس | هر سایت | فونت‌های نصب‌نشده روی دستگاه غیرفعال نشان داده می‌شوند |
-| اصطلاحات تخصصی ترجمه نشود | سراسری | اصطلاح فنی لاتین بماند یا معادل فارسی بگیرد |
-| مدل | سراسری | مدل Gemini؛ پیش‌فرض `gemini-3.5-flash-lite` |
-| پاک کردن کش | سراسری | خالی کردن ترجمه‌های ذخیره‌شده |
+| Etkin | genel | Altyazıyı tamamen açıp kapatır |
+| İngilizce metni göster | site başına | Türkçenin altındaki İngilizce satırı gösterir/gizler |
+| Yazı boyutu | site başına | Türkçe metnin boyutu (İngilizce buna göre ölçeklenir) |
+| Alt boşluk | site başına | Kontrol çubuğunun üstüne denk gelmesi için dikey kaydırma |
+| Altyazı yazı tipi | site başına | Cihazda yüklü olmayan yazı tipleri devre dışı görünür |
+| Teknik terimler çevrilmesin | genel | Latin teknik terim kalsın mı, Türkçe karşılığı mı kullanılsın |
+| Model | genel | Gemini modeli; varsayılan `gemini-3.5-flash-lite` |
+| Önbelleği temizle | genel | Saklanan çevirileri siler |
 
-اندازه‌ی قلم و فاصله با عرض پلیر مقیاس می‌شوند، پس در حالت تمام‌صفحه هم
-درست می‌ماند. فهرست فونت‌ها با اندازه‌گیری عرض متن تشخیص می‌دهد کدام فونت
-واقعاً روی دستگاه نصب است و بقیه را غیرفعال می‌کند؛ هر انتخاب دنباله‌ی
-فالبک دارد تا اگر فونت نبود متن نشکند.
+Yazı boyutu ve alt boşluk oynatıcı genişliğine göre ölçeklenir; tam ekranda da
+doğru kalır. Yazı tipi listesi metin genişliğini ölçerek hangi yazı tipinin
+gerçekten yüklü olduğunu tespit eder ve diğerlerini devre dışı bırakır; her
+seçimin, yazı tipi yoksa metnin bozulmaması için bir yedek zinciri vardır.
 
-## محدودیت‌ها
+## Sınırlamalar
 
-- ویدیویی که زیرنویس انگلیسی ندارد ترجمه نمی‌شود؛ پیام «این ویدیو زیرنویس
-  انگلیسی ندارد» نشان داده می‌شود.
-- یوتیوب با این سازوکار کار نمی‌کند: `video.textTracks` آنجا خالی است و
-  زیرنویس با DOM رسم می‌شود. افزودنش آداپتور جداگانه لازم دارد.
-- سهمیه‌ی رایگان Google AI محدودیت نرخ دارد. اگر به آن بخوردید، پیام خطا
-  روی ویدیو می‌آید و اکستنشن با تأخیر دوباره تلاش می‌کند.
+- İngilizce altyazısı olmayan video çevrilmez; «Bu videoda İngilizce altyazı
+  yok» mesajı gösterilir.
+- YouTube bu mekanizmayla çalışmaz: orada `video.textTracks` boştur ve altyazı
+  DOM ile çizilir. Eklemek ayrı bir bağdaştırıcı gerektirir.
+- Google AI ücretsiz kotasının hız sınırı vardır. Sınıra takılırsanız videonun
+  üzerinde hata mesajı çıkar ve eklenti bir süre sonra yeniden dener.
 
-## افزودن سایت تازه
+## Yeni site ekleme
 
-در `content.js` یک ورودی به جدول `SITES` اضافه کنید:
+`content.js` içindeki `SITES` tablosuna bir kayıt ekleyin:
 
 ```js
 { id: 'example', label: 'Example', source: 'texttracks',
@@ -113,43 +117,25 @@ content script هرگز کلید را نمی‌بیند.
   defaults: { bottomOffset: 64 } }
 ```
 
-اگر سایت کیوهایش را جای دیگری نگه می‌دارد، یک ورودی تازه در `SOURCES` با
-همان قرارداد (`candidate`، `acquire`، `cues`، `hold`، `ready`، `watch`،
-`release`) بنویسید. هسته دست نمی‌خورد.
+Site altyazılarını başka yerde tutuyorsa, `SOURCES` içine aynı sözleşmeyle
+(`candidate`, `acquire`, `cues`, `hold`, `ready`, `watch`, `release`) yeni bir
+kayıt yazın. Çekirdek değişmez.
 
-## فایل‌ها
+## Dosyalar
 
-| فایل | نقش |
+| Dosya | Rolü |
 |---|---|
-| `content.js` | تشخیص سایت، آداپتور منبع کیو، ساخت پوشش، هم‌زمانی |
-| `background.js` | تماس با Gemini، دسته‌بندی، کش، تلاش دوباره |
-| `overlay.css` | ظاهر زیرنویس |
-| `popup.html/js` | تنظیمات و مدیریت کلید |
+| `content.js` | Site algılama, altyazı kaynağı bağdaştırıcısı, katman, senkronizasyon |
+| `background.js` | Gemini çağrıları, gruplama, önbellek, yeniden deneme |
+| `overlay.css` | Altyazı görünümü |
+| `popup.html/js` | Ayarlar ve anahtar yönetimi |
 
----
+## Kaynak ve atıf
 
-## In English
+Bu eklenti, [manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles)
+projesinden uyarlanmıştır. 
 
-A Chrome extension that adds live Persian subtitles to Coursera and Vimeo
-videos.
+Orijinal proje: <https://github.com/manii-stack/coursera-persian-subtitles>
 
-It reads the site's own English caption track from the `<video>` element
-(`video.textTracks`, held in `hidden` mode so cues load with exact timings
-without the browser rendering them), translates the cues with the Google AI
-(Gemini) API, and draws a bilingual overlay on the player — Persian on top,
-the original English underneath.
+Türkçe uyarlama: [bburaakk](https://github.com/bburaakk)
 
-The script recognises which site it is on, picks the cue source that site
-needs, and applies that site's own appearance settings. Adding a site means
-one entry in the `SITES` table, or one new adapter in `SOURCES` if the site
-keeps its cues somewhere else.
-
-Translation runs in batches of 40 cues with three preceding lines as context,
-uses a JSON array `responseSchema` so the line count always matches, starts
-from the batch you are currently watching, and caches every batch in
-`chrome.storage.local` so re-watching costs nothing.
-
-Bring your own free API key from <https://aistudio.google.com/apikey>. The key
-is stored locally and only ever read by the service worker.
-
-MIT licensed.

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Live Persian Subtitles",
+  "name": "Canlı Türkçe Altyazı",
   "version": "1.2.0",
-  "description": "زیرنویس فارسی زنده برای ویدیوهای Coursera و Vimeo با Google AI (Gemini).",
+  "description": "Coursera ve Vimeo videolarına Google AI (Gemini) ile canlı Türkçe altyazı ekler.",
   "permissions": [
     "storage"
   ],
@@ -31,7 +31,7 @@
     }
   ],
   "action": {
-    "default_title": "زیرنویس فارسی زنده",
+    "default_title": "Canlı Türkçe Altyazı",
     "default_popup": "popup.html",
     "default_icon": {
       "16": "icons/icon16.png",

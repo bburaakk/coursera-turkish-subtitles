@@ -37,20 +37,20 @@ const FALLBACK_MODELS = [
 ];
 
 // Shared tail for every choice, so the text never breaks if the font is missing
-const FONT_TAIL = '"SF Pro Text", "Segoe UI", Tahoma, "Geeza Pro", sans-serif';
+const FONT_TAIL = '"Inter", "Roboto", "Segoe UI", "SF Pro Text", Arial, sans-serif';
 
 const FONTS = [
-  { probe: null,        label: 'پیش‌فرض سیستم' },
-  { probe: 'Vazirmatn', label: 'Vazirmatn' },
-  { probe: 'IRANSans',  label: 'IRANSans' },
-  { probe: 'IRANYekan', label: 'IRANYekan' },
-  { probe: 'Shabnam',   label: 'Shabnam' },
-  { probe: 'Sahel',     label: 'Sahel' },
-  { probe: 'Estedad',   label: 'Estedad' },
-  { probe: 'B Nazanin', label: 'B Nazanin' },
-  { probe: 'Tahoma',    label: 'Tahoma' },
-  { probe: 'Geeza Pro', label: 'Geeza Pro' },
-  { probe: 'Segoe UI',  label: 'Segoe UI' }
+  { probe: null,            label: 'Sistem varsayılanı' },
+  { probe: 'Inter',         label: 'Inter' },
+  { probe: 'Roboto',        label: 'Roboto' },
+  { probe: 'Segoe UI',      label: 'Segoe UI' },
+  { probe: 'Helvetica Neue',label: 'Helvetica Neue' },
+  { probe: 'Arial',         label: 'Arial' },
+  { probe: 'Verdana',       label: 'Verdana' },
+  { probe: 'Tahoma',        label: 'Tahoma' },
+  { probe: 'Trebuchet MS',  label: 'Trebuchet MS' },
+  { probe: 'Georgia',       label: 'Georgia' },
+  { probe: 'Times New Roman', label: 'Times New Roman' }
 ];
 
 const stackFor = (probe) => (probe ? '"' + probe + '", ' + FONT_TAIL : '');
@@ -68,7 +68,7 @@ function setStatus(text, cls) {
 // Is the font installed on this machine? Measure the text width against three
 // base fonts; if it never differs, the browser fell back, so the font is absent.
 function fontAvailable(name) {
-  const sample = 'آزمایش فونت Wgi ۱۲۳';
+  const sample = 'Türkçe Yazı Tipi Denemesi Wgi 123 ĞÜŞİÖÇ';
   const ctx = document.createElement('canvas').getContext('2d');
   return ['monospace', 'sans-serif', 'serif'].some((base) => {
     ctx.font = '72px ' + base;
@@ -87,7 +87,7 @@ function fillFonts(selectedStack) {
     if (!have) missing++;
     const o = document.createElement('option');
     o.value = stackFor(f.probe);
-    o.textContent = f.label + (have ? '' : ' (نصب نیست)');
+    o.textContent = f.label + (have ? '' : ' (yüklü değil)');
     o.disabled = !have;
     if (f.probe) o.style.fontFamily = stackFor(f.probe);
     sel.appendChild(o);
@@ -96,7 +96,7 @@ function fillFonts(selectedStack) {
   sel.value = selectedStack || '';
   if (sel.selectedIndex < 0 || sel.options[sel.selectedIndex].disabled) sel.value = '';
   $('fontHint').textContent = missing
-    ? 'فونت‌های نصب‌نشده غیرفعال‌اند. Vazirmatn را می‌توانید از vazirmatn.com نصب کنید.'
+    ? 'Yüklü olmayan yazı tipleri devre dışıdır.'
     : '';
 }
 
@@ -163,11 +163,11 @@ async function load() {
   const line = $('siteLine');
   if (siteId) {
     line.className = 'siteline';
-    line.innerHTML = 'سایت این تب: <b></b> — تنظیمات ظاهری فقط برای همین سایت ذخیره می‌شود.';
+    line.innerHTML = 'Bu sekmenin sitesi: <b></b> — Görünüm ayarları yalnızca bu site için kaydedilir.';
     line.querySelector('b').textContent = site.label;
   } else {
     line.className = 'siteline off';
-    line.innerHTML = '<b>این صفحه پشتیبانی نمی‌شود.</b> فعلاً Coursera و Vimeo. تنظیمات ترجمه را همین‌جا می‌توانید عوض کنید.';
+    line.innerHTML = '<b>Bu sayfa desteklenmiyor.</b> Şu an Coursera ve Vimeo. Çeviri ayarlarını buradan değiştirebilirsiniz.';
     $('appearance').classList.add('dim');
   }
 
@@ -191,7 +191,7 @@ async function load() {
 
   chrome.runtime.sendMessage({ type: 'cacheStats' }, (r) => {
     void chrome.runtime.lastError;
-    if (r && r.ok) $('cacheInfo').textContent = 'کش ترجمه: ' + r.count + ' دسته';
+    if (r && r.ok) $('cacheInfo').textContent = 'Çeviri önbelleği: ' + r.count + ' grup';
   });
 }
 
@@ -220,32 +220,32 @@ $('save').addEventListener('click', async () => {
     apiKey: $('apiKey').value.trim(),
     model: $('model').value
   });
-  setStatus('ذخیره شد.', 'ok');
+  setStatus('Kaydedildi.', 'ok');
 });
 
 $('test').addEventListener('click', async () => {
   await chrome.storage.local.set({ apiKey: $('apiKey').value.trim(), model: $('model').value });
-  setStatus('در حال آزمایش…', '');
+  setStatus('Test ediliyor…', '');
   $('test').disabled = true;
   chrome.runtime.sendMessage({ type: 'testKey' }, (r) => {
     $('test').disabled = false;
-    if (r && r.ok) setStatus('کلید کار می‌کند ✓  نمونه: ' + r.sample, 'ok');
-    else setStatus('ناموفق: ' + ((r && r.error) || 'پاسخی نیامد'), 'err');
+    if (r && r.ok) setStatus('Anahtar çalışıyor ✓  Örnek: ' + r.sample, 'ok');
+    else setStatus('Başarısız: ' + ((r && r.error) || 'yanıt gelmedi'), 'err');
   });
 });
 
 $('refresh').addEventListener('click', async () => {
   await chrome.storage.local.set({ apiKey: $('apiKey').value.trim() });
-  setStatus('در حال گرفتن فهرست مدل‌ها…', '');
+  setStatus('Model listesi alınıyor…', '');
   $('refresh').disabled = true;
   chrome.runtime.sendMessage({ type: 'listModels' }, async (r) => {
     $('refresh').disabled = false;
     if (r && r.ok) {
       await chrome.storage.local.set({ modelList: r.models });
       fillModels(r.models, $('model').value);
-      setStatus(r.models.length + ' مدل پیدا شد.', 'ok');
+      setStatus(r.models.length + ' model bulundu.', 'ok');
     } else {
-      setStatus('ناموفق: ' + ((r && r.error) || 'پاسخی نیامد'), 'err');
+      setStatus('Başarısız: ' + ((r && r.error) || 'yanıt gelmedi'), 'err');
     }
   });
 });
@@ -253,8 +253,8 @@ $('refresh').addEventListener('click', async () => {
 $('clear').addEventListener('click', () => {
   chrome.runtime.sendMessage({ type: 'clearCache' }, (r) => {
     if (r && r.ok) {
-      $('cacheInfo').textContent = 'کش ترجمه: ۰ دسته';
-      setStatus(r.removed + ' دسته پاک شد.', 'ok');
+      $('cacheInfo').textContent = 'Çeviri önbelleği: 0 grup';
+      setStatus(r.removed + ' grup silindi.', 'ok');
     }
   });
 });

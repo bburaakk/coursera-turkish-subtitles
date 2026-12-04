@@ -1,14 +1,13 @@
 <!doctype html>
-<html lang="fa" dir="rtl">
+<html lang="tr" dir="ltr">
 <head>
 <meta charset="utf-8">
-<title>زیرنویس فارسی زنده</title>
+<title>Canlı Türkçe Altyazı</title>
 <style>
   :root { color-scheme: light dark; }
   body {
     width: 340px; margin: 0; padding: 14px 16px 16px;
-    font-family: "Vazirmatn", "IRANSans", "IRANYekan", "SF Pro Text",
-               "Segoe UI", Tahoma, "Geeza Pro", sans-serif;
+    font-family: "Inter", "Segoe UI", "SF Pro Text", Roboto, Arial, sans-serif;
     font-size: 13px; background: #fff; color: #16181d;
   }
   h1 { font-size: 14px; margin: 0 0 12px; font-weight: 700; }
@@ -20,7 +19,7 @@
     border: 1px solid #ccd0d8; border-radius: 7px; background: #fff; color: inherit;
     font-family: inherit; direction: ltr; text-align: left;
   }
-  select { direction: rtl; text-align: right; }
+  select { direction: ltr; text-align: left; }
   input[type=range] { width: 150px; }
   button {
     font-family: inherit; font-size: 12px; padding: 7px 12px; border-radius: 7px;
@@ -47,11 +46,11 @@
     transition: background .15s; pointer-events: none;
   }
   .sw span::after {
-    content: ""; position: absolute; top: 3px; right: 3px; width: 16px; height: 16px;
+    content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
     border-radius: 50%; background: #fff; transition: transform .15s;
   }
   .sw input:checked + span { background: #0056d2; }
-  .sw input:checked + span::after { transform: translateX(-18px); }
+  .sw input:checked + span::after { transform: translateX(18px); }
   @media (prefers-color-scheme: dark) {
     body { background: #1e2027; color: #e7e9ee; }
     .siteline { color: #9aa1b1; border-bottom-color: #333744; }
@@ -63,32 +62,32 @@
 </style>
 </head>
 <body>
-  <h1>زیرنویس فارسی زنده</h1>
+  <h1>Canlı Türkçe Altyazı</h1>
   <div id="siteLine" class="siteline">…</div>
 
   <div class="row">
-    <label for="enabled">فعال</label>
+    <label for="enabled">Etkin</label>
     <span class="sw"><input type="checkbox" id="enabled"><span></span></span>
   </div>
 
   <div id="appearance">
   <div class="row">
-    <label for="showEnglish">نمایش متن انگلیسی زیر فارسی</label>
+    <label for="showEnglish">Türkçenin altında İngilizce metni göster</label>
     <span class="sw"><input type="checkbox" id="showEnglish"><span></span></span>
   </div>
 
   <div class="row">
-    <label for="fontSize">اندازه‌ی قلم</label>
+    <label for="fontSize">Yazı boyutu</label>
     <input type="range" id="fontSize" min="16" max="46" step="1">
   </div>
 
   <div class="row">
-    <label for="bottomOffset">فاصله از پایین</label>
+    <label for="bottomOffset">Alt boşluk</label>
     <input type="range" id="bottomOffset" min="10" max="200" step="2">
   </div>
 
   <div class="row">
-    <label for="fontFamily">فونت زیرنویس</label>
+    <label for="fontFamily">Altyazı yazı tipi</label>
     <select id="fontFamily" style="width:170px"></select>
   </div>
   <p class="hint" id="fontHint"></p>
@@ -96,40 +95,40 @@
 
   <hr>
 
-  <label for="apiKey">کلید Google AI</label>
+  <label for="apiKey">Google AI anahtarı</label>
   <input type="password" id="apiKey" placeholder="AIza..." autocomplete="off" spellcheck="false">
   <p class="hint">
-    کلید رایگان را از <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>
-    بگیرید. کلید فقط روی همین مرورگر ذخیره می‌شود و مستقیم به Google فرستاده می‌شود.
+    Ücretsiz anahtarı <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>
+    adresinden alın. Anahtar yalnızca bu tarayıcıda saklanır ve doğrudan Google'a gönderilir.
   </p>
 
   <div class="row" style="margin-top:12px">
-    <label for="model">مدل</label>
+    <label for="model">Model</label>
     <select id="model" style="width:170px"></select>
   </div>
 
   <div class="row">
-    <label for="keepTerms">اصطلاحات تخصصی ترجمه نشود</label>
+    <label for="keepTerms">Teknik terimler çevrilmesin</label>
     <span class="sw"><input type="checkbox" id="keepTerms"><span></span></span>
   </div>
   <p class="hint">
-    روشن: واژه‌هایی مثل prompt و machine learning لاتین می‌مانند. خاموش: هرجا
-    معادل فارسی جاافتاده دارد فارسی می‌شود. با تغییر این کلید، ترجمه از نو
-    گرفته می‌شود (کش هر حالت جداست).
+    Açık: prompt, machine learning gibi terimler Latin alfabesiyle kalır. Kapalı:
+    yerleşik Türkçe karşılığı varsa Türkçeleşir. Bu anahtar değişince çeviri
+    yeniden alınır (her durumun önbelleği ayrıdır).
   </p>
 
   <div class="btns">
-    <button class="primary" id="save">ذخیره</button>
-    <button id="test">آزمایش کلید</button>
-    <button id="refresh">مدل‌ها</button>
+    <button class="primary" id="save">Kaydet</button>
+    <button id="test">Anahtarı test et</button>
+    <button id="refresh">Modeller</button>
   </div>
 
   <div id="status"></div>
 
   <hr>
   <div class="row">
-    <span class="hint" id="cacheInfo">کش ترجمه</span>
-    <button id="clear">پاک کردن کش</button>
+    <span class="hint" id="cacheInfo">Çeviri önbelleği</span>
+    <button id="clear">Önbelleği temizle</button>
   </div>
 
   <script src="popup.js"></script>

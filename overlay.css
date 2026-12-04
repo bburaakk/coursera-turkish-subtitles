@@ -1,4 +1,4 @@
-/* Persian subtitle overlay drawn on top of the Coursera player */
+/* Turkish subtitle overlay drawn on top of the video player */
 
 .cfsub-root {
   position: absolute;
@@ -29,13 +29,13 @@
   -webkit-backdrop-filter: blur(2px);
 }
 
-.cfsub-fa {
-  direction: rtl;
-  font-family: "Vazirmatn", "IRANSans", "IRANYekan", "SF Pro Text",
-               "Segoe UI", Tahoma, "Geeza Pro", sans-serif;
+.cfsub-tr {
+  direction: ltr;
+  font-family: "Inter", "Roboto", "Segoe UI", "SF Pro Text",
+               Arial, sans-serif;
   font-size: 26px;
   font-weight: 600;
-  line-height: 1.75;
+  line-height: 1.6;
   color: #fff;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
   transition: opacity 120ms linear;
@@ -54,9 +54,9 @@
 
 .cfsub-chip {
   align-self: flex-end;
-  direction: rtl;
-  font-family: "Vazirmatn", "IRANSans", "IRANYekan", "SF Pro Text",
-               "Segoe UI", Tahoma, "Geeza Pro", sans-serif;
+  direction: ltr;
+  font-family: "Inter", "Roboto", "Segoe UI", "SF Pro Text",
+               Arial, sans-serif;
   font-size: 12px;
   line-height: 1;
   padding: 6px 10px;
