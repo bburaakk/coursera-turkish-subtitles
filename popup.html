@@ -66,6 +66,14 @@
   <div id="siteLine" class="siteline">…</div>
 
   <div class="row">
+    <label for="provider">Sağlayıcı</label>
+    <select id="provider" style="width:170px">
+      <option value="openrouter">OpenRouter (DeepSeek)</option>
+      <option value="gemini">Google AI (Gemini)</option>
+    </select>
+  </div>
+
+  <div class="row">
     <label for="enabled">Etkin</label>
     <span class="sw"><input type="checkbox" id="enabled"><span></span></span>
   </div>
@@ -95,12 +103,24 @@
 
   <hr>
 
-  <label for="apiKey">Google AI anahtarı</label>
-  <input type="password" id="apiKey" placeholder="AIza..." autocomplete="off" spellcheck="false">
-  <p class="hint">
-    Ücretsiz anahtarı <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>
-    adresinden alın. Anahtar yalnızca bu tarayıcıda saklanır ve doğrudan Google'a gönderilir.
-  </p>
+  <div id="openrouterFields">
+    <label for="openrouterKey">OpenRouter API anahtarı</label>
+    <input type="password" id="openrouterKey" placeholder="sk-or-v1-..." autocomplete="off" spellcheck="false">
+    <p class="hint">
+      Ücretsiz anahtarı <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">openrouter.ai/keys</a>
+      adresinden alın. Varsayılan model DeepSeek V4.1 Flash'dır; ücretsiz Nemotron
+      modellerini de seçebilirsiniz.
+    </p>
+  </div>
+
+  <div id="geminiFields" style="display:none">
+    <label for="geminiKey">Google AI anahtarı</label>
+    <input type="password" id="geminiKey" placeholder="AIza..." autocomplete="off" spellcheck="false">
+    <p class="hint">
+      Ücretsiz anahtarı <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a>
+      adresinden alın.
+    </p>
+  </div>
 
   <div class="row" style="margin-top:12px">
     <label for="model">Model</label>

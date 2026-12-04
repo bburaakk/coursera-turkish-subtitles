@@ -36,13 +36,21 @@ Uygulamada gerekli olan iki ince ayar:
   bulunur. Bu yüzden kullanılabilir altyazı izi taşıyan video kazanır; alan
   yalnızca eşitlik bozucudur.
 
-Çeviri **Google AI (Gemini)** ile yapılır:
+Çeviri iki sağlayıcıdan biriyle yapılır; popup'tan seçilir:
+
+| Sağlayıcı | Varsayılan model | Not |
+|---|---|---|
+| **OpenRouter** (varsayılan) | `deepseek/deepseek-v4.1-flash-1017` | DeepSeek, Nemotron ve diğer modeller |
+| Google AI (Gemini) | `gemini-3.5-flash-lite` | Gemini API anahtarı |
+
+Ortak çeviri akışı:
 
 - Tüm altyazı satır satır değil, 40 satırlık gruplar hâlinde gönderilir; böylece
   birden fazla altyazıya bölünmüş cümleler doğru çevrilir.
 - Her grubun önündeki üç satır bağlam olarak gönderilir (çevrilmez).
-- Çıktı, `responseSchema` ile string dizisine zorlanır; böylece satır sayısı
-  girdiyle aynı kalır.
+- Gemini'de çıktı `responseSchema` ile string dizisine zorlanır; OpenRouter'da
+  modelden JSON dizisi istenir ve yanıt savunmalı biçimde ayrıştırılır. Böylece
+  satır sayısı girdiyle aynı kalır.
 - «Teknik terimler çevrilmesin» anahtarı prompt'un dördüncü kuralını değiştirir:
   ya Latin terim olduğu gibi kalır ya da yerleşik Türkçe karşılığı varsa
   Türkçeleşir. Her iki durumun önbelleği ayrıdır; anahtarı değiştirmek eski
@@ -52,8 +60,9 @@ Uygulamada gerekli olan iki ince ayar:
 - Sıfır uzunluklu altyazılar (Vimeo otomatik altyazısında birkaç tane vardır)
   atılır; gösterim koşulu hiçbir zaman sağlanmadığı için çevrilmeleri yalnızca
   kota harcar.
-- Her grup `chrome.storage.local` içinde önbelleğe alınır; aynı videoyu tekrar
-  izlemek API'ye hiç istek göndermez.
+- Her grup `chrome.storage.local` içinde önbelleğe alınır; önbellek anahtarı
+  sağlayıcıyı ve modeli de içerir. Aynı videoyu tekrar izlemek API'ye hiç istek
+  göndermez.
 
 Bir satırın çevirisi gelene kadar o satırın İngilizcesi gösterilir; ekran boş
 kalmaz.
@@ -66,14 +75,28 @@ kalmaz.
 
 ## Anahtar ayarı
 
-1. Ücretsiz anahtarı <https://aistudio.google.com/apikey> adresinden alın.
-2. Eklenti simgesine tıklayın, anahtarı «Google AI anahtarı» kutusuna yazın ve
-   **Kaydet**'e basın.
-3. **Anahtarı test et** düğmesiyle doğruluğunu sınayın; **Modeller** düğmesiyle
-   anahtarınızın erişebildiği modelleri listeleyin.
+Eklenti simgesine tıklayın ve önce **Sağlayıcı**yı seçin.
 
-Anahtar yalnızca bu tarayıcıda saklanır ve yalnızca service worker tarafından
-okunur; content script anahtarı hiçbir zaman görmez.
+### OpenRouter (varsayılan, DeepSeek)
+
+1. Ücretsiz anahtarı <https://openrouter.ai/keys> adresinden alın.
+2. Anahtarı «OpenRouter API anahtarı» kutusuna yazın.
+3. **Kaydet**'e basın.
+4. **Anahtarı test et** ile doğrulayın; **Modeller** ile DeepSeek ve ücretsiz
+   modelleri listeleyin.
+
+Varsayılan model `deepseek/deepseek-v4.1-flash-1017`. Ücretsiz denemek için
+`nvidia/nemotron-3-ultra-550b-a55b:free` gibi `:free` modelleri seçebilirsiniz.
+
+### Google AI (Gemini)
+
+1. Ücretsiz anahtarı <https://aistudio.google.com/apikey> adresinden alın.
+2. Sağlayıcıyı **Google AI (Gemini)** yapın.
+3. Anahtarı «Google AI anahtarı» kutusuna yazın ve **Kaydet**'e basın.
+4. **Anahtarı test et** ve **Modeller** düğmeleriyle doğrulayın.
+
+Anahtarlar yalnızca bu tarayıcıda saklanır ve yalnızca service worker tarafından
+okunur; content script anahtarları hiçbir zaman görmez.
 
 ## Popup ayarları
 
@@ -83,13 +106,14 @@ değildir; çeviri ayarları ise geneldir.
 
 | Ayar | Kapsam | İşlev |
 |---|---|---|
+| Sağlayıcı | genel | OpenRouter (DeepSeek) veya Google AI (Gemini) |
 | Etkin | genel | Altyazıyı tamamen açıp kapatır |
 | İngilizce metni göster | site başına | Türkçenin altındaki İngilizce satırı gösterir/gizler |
 | Yazı boyutu | site başına | Türkçe metnin boyutu (İngilizce buna göre ölçeklenir) |
 | Alt boşluk | site başına | Kontrol çubuğunun üstüne denk gelmesi için dikey kaydırma |
 | Altyazı yazı tipi | site başına | Cihazda yüklü olmayan yazı tipleri devre dışı görünür |
 | Teknik terimler çevrilmesin | genel | Latin teknik terim kalsın mı, Türkçe karşılığı mı kullanılsın |
-| Model | genel | Gemini modeli; varsayılan `gemini-3.5-flash-lite` |
+| Model | genel | Sağlayıcıya göre model; varsayılan DeepSeek V4.1 Flash 1017 |
 | Önbelleği temizle | genel | Saklanan çevirileri siler |
 
 Yazı boyutu ve alt boşluk oynatıcı genişliğine göre ölçeklenir; tam ekranda da
@@ -105,6 +129,11 @@ seçimin, yazı tipi yoksa metnin bozulmaması için bir yedek zinciri vardır.
   DOM ile çizilir. Eklemek ayrı bir bağdaştırıcı gerektirir.
 - Google AI ücretsiz kotasının hız sınırı vardır. Sınıra takılırsanız videonun
   üzerinde hata mesajı çıkar ve eklenti bir süre sonra yeniden dener.
+- OpenRouter'ın `:free` modellerinde günlük istek sınırı vardır (kredi
+  yüklenmemiş hesaplarda 50 istek/gün). 40 satırlık gruplarla bu, günde yaklaşık
+  2-3 saatlik videoya denk gelir. Ücretli DeepSeek modellerinde bu sınır yoktur.
+- OpenRouter ücretsiz modellerinde gizlilik ayarlarına dikkat edin; bazı
+  modellerde girdilerin eğitim için kullanılmasına izin vermeniz gerekebilir.
 
 ## Yeni site ekleme
 
@@ -125,16 +154,45 @@ kayıt yazın. Çekirdek değişmez.
 | Dosya | Rolü |
 |---|---|
 | `content.js` | Site algılama, altyazı kaynağı bağdaştırıcısı, katman, senkronizasyon |
-| `background.js` | Gemini çağrıları, gruplama, önbellek, yeniden deneme |
+| `background.js` | Gemini/OpenRouter çağrıları, gruplama, önbellek, yeniden deneme |
 | `overlay.css` | Altyazı görünümü |
-| `popup.html/js` | Ayarlar ve anahtar yönetimi |
+| `popup.html/js` | Sağlayıcı, anahtar, model ve görünüm ayarları |
 
 ## Kaynak ve atıf
 
 Bu eklenti, [manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles)
-projesinden uyarlanmıştır. 
+projesinden uyarlanmıştır. Orijinal proje Mohammadreza Sarmadi tarafından
+geliştirilmiş ve MIT lisansı ile yayımlanmıştır. Site bağdaştırıcısı mimarisi,
+altyazı toplama ve çeviri akışı bu uyarlamanın temelini oluşturur.
 
 Orijinal proje: <https://github.com/manii-stack/coursera-persian-subtitles>
 
 Türkçe uyarlama: [bburaakk](https://github.com/bburaakk)
 
+---
+
+## In English
+
+A Chrome extension that adds live Turkish subtitles to Coursera and Vimeo
+videos. It reads the site's own English caption track from the `<video>`
+element (`video.textTracks`, held in `hidden` mode), translates the cues, and
+draws a bilingual overlay on the player — Turkish on top, the original English
+underneath.
+
+Translation runs through either **OpenRouter** (default:
+`deepseek/deepseek-v4.1-flash-1017`, plus free Nemotron models) or **Google AI
+(Gemini)**; the provider is selected in the popup. Cues are sent in batches of
+40 with three preceding lines as context. Gemini uses a JSON array
+`responseSchema`; OpenRouter is asked for a JSON array and the reply is parsed
+defensively. Every batch is cached in `chrome.storage.local`, and the cache key
+includes the provider and model, so re-watching a video costs nothing.
+
+Bring your own API key from <https://openrouter.ai/keys> or
+<https://aistudio.google.com/apikey>. Keys are stored locally and only ever
+read by the service worker.
+
+This is a Turkish adaptation of
+[manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles),
+originally by Mohammadreza Sarmadi and released under the MIT license.
+
+MIT licensed.

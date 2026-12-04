@@ -2,17 +2,36 @@
 
 /* Settings panel.
  *
- * Global settings (key, model, terms switch, master on/off) apply everywhere.
- * Appearance settings are stored per site under "site:<id>", because the
- * players differ — the control bar of one site sits higher than another's.
- * The active tab is asked which site it is on, so the panel edits that site.
+ * Global settings (provider, keys, model, terms switch, master on/off) apply
+ * everywhere. Appearance settings are stored per site under "site:<id>",
+ * because the players differ — the control bar of one site sits higher than
+ * another's. The active tab is asked which site it is on, so the panel edits
+ * that site.
  */
 
 const GLOBAL_DEFAULTS = {
   enabled: true,
   keepTerms: true,
-  model: 'gemini-3.5-flash-lite',
-  apiKey: ''
+  provider: 'openrouter',
+  geminiModel: 'gemini-3.5-flash-lite',
+  openrouterModel: 'deepseek/deepseek-v4.1-flash-1017'
+};
+
+// Suggested models per provider. "Modeller" merges the live list on top.
+const MODEL_DEFAULTS = {
+  gemini: [
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-2.0-flash'
+  ],
+  openrouter: [
+    'deepseek/deepseek-v4.1-flash-1017',
+    'deepseek/deepseek-v4.1-flash',
+    'deepseek/deepseek-v4-pro',
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+    'nvidia/nemotron-3.5-lightning:free'
+  ]
 };
 
 // Mirrors the SITES table in content.js
@@ -28,13 +47,6 @@ const APPEARANCE_DEFAULTS = {
   fontStack: ''
 };
 const APPEARANCE_KEYS = Object.keys(APPEARANCE_DEFAULTS);
-
-const FALLBACK_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash'
-];
 
 // Shared tail for every choice, so the text never breaks if the font is missing
 const FONT_TAIL = '"Inter", "Roboto", "Segoe UI", "SF Pro Text", Arial, sans-serif';
@@ -59,10 +71,24 @@ const $ = (id) => document.getElementById(id);
 const statusEl = $('status');
 
 let siteId = null;   // null means the active tab is not a supported site
+let provider = GLOBAL_DEFAULTS.provider;
 
 function setStatus(text, cls) {
   statusEl.textContent = text || '';
   statusEl.className = cls || '';
+}
+
+function modelKey(p) { return p === 'gemini' ? 'geminiModel' : 'openrouterModel'; }
+function listKey(p) { return p === 'gemini' ? 'geminiModelList' : 'openrouterModelList'; }
+
+function storedModel(g, p) {
+  if (p === 'gemini') return g.geminiModel || g.model || MODEL_DEFAULTS.gemini[0];
+  return g.openrouterModel || MODEL_DEFAULTS.openrouter[0];
+}
+
+function updateProviderUI() {
+  $('openrouterFields').style.display = provider === 'openrouter' ? '' : 'none';
+  $('geminiFields').style.display = provider === 'gemini' ? '' : 'none';
 }
 
 // Is the font installed on this machine? Measure the text width against three
@@ -102,14 +128,16 @@ function fillFonts(selectedStack) {
 
 function fillModels(list, selected) {
   const sel = $('model');
-  const models = Array.from(new Set([...(list || []), ...FALLBACK_MODELS, selected].filter(Boolean)));
+  const models = Array.from(new Set(
+    [...(list || []), ...MODEL_DEFAULTS[provider], selected].filter(Boolean)
+  ));
   sel.innerHTML = '';
   for (const m of models) {
     const o = document.createElement('option');
     o.value = m; o.textContent = m;
     sel.appendChild(o);
   }
-  sel.value = selected || GLOBAL_DEFAULTS.model;
+  sel.value = selected || MODEL_DEFAULTS[provider][0];
 }
 
 /* ------------------------------------------------------- site detection */
@@ -156,6 +184,16 @@ async function saveAppearance(key, value) {
   await chrome.storage.local.set({ [k]: next });
 }
 
+function activeSettings() {
+  const out = {
+    provider,
+    geminiKey: $('geminiKey').value.trim(),
+    openrouterKey: $('openrouterKey').value.trim()
+  };
+  out[modelKey(provider)] = $('model').value;
+  return out;
+}
+
 async function load() {
   const site = await detectSite();
   siteId = site && site.id;
@@ -172,22 +210,23 @@ async function load() {
   }
 
   const stored = await chrome.storage.local.get(null);
-  const g = Object.assign({}, GLOBAL_DEFAULTS, {
-    enabled: stored.enabled,
-    keepTerms: stored.keepTerms,
-    model: stored.model,
-    apiKey: stored.apiKey
-  });
+  const g = Object.assign({}, GLOBAL_DEFAULTS, stored);
+  provider = g.provider === 'gemini' ? 'gemini' : 'openrouter';
+
+  $('provider').value = provider;
+  updateProviderUI();
+
   const a = effectiveAppearance(stored);
 
   $('enabled').checked = g.enabled !== false;
   $('keepTerms').checked = g.keepTerms !== false;
-  $('apiKey').value = g.apiKey || '';
+  $('geminiKey').value = g.geminiKey || g.apiKey || '';
+  $('openrouterKey').value = g.openrouterKey || '';
   $('showEnglish').checked = a.showEnglish !== false;
   $('fontSize').value = a.fontSize;
   $('bottomOffset').value = a.bottomOffset;
   fillFonts(a.fontStack);
-  fillModels(stored.modelList, g.model || GLOBAL_DEFAULTS.model);
+  fillModels(stored[listKey(provider)], storedModel(g, provider));
 
   chrome.runtime.sendMessage({ type: 'cacheStats' }, (r) => {
     void chrome.runtime.lastError;
@@ -198,6 +237,16 @@ async function load() {
 /* -------------------------------------------------------------- wiring */
 
 // Instant changes — no save button needed
+$('provider').addEventListener('change', async () => {
+  provider = $('provider').value === 'gemini' ? 'gemini' : 'openrouter';
+  await chrome.storage.local.set({ provider });
+  updateProviderUI();
+  const stored = await chrome.storage.local.get(null);
+  const g = Object.assign({}, GLOBAL_DEFAULTS, stored);
+  fillModels(stored[listKey(provider)], storedModel(g, provider));
+  setStatus('', '');
+});
+
 $('enabled').addEventListener('change', () =>
   chrome.storage.local.set({ enabled: $('enabled').checked }));
 $('keepTerms').addEventListener('change', () =>
@@ -213,21 +262,18 @@ $('fontFamily').addEventListener('change', () =>
   saveAppearance('fontStack', $('fontFamily').value));
 
 $('model').addEventListener('change', () =>
-  chrome.storage.local.set({ model: $('model').value }));
+  chrome.storage.local.set({ [modelKey(provider)]: $('model').value }));
 
 $('save').addEventListener('click', async () => {
-  await chrome.storage.local.set({
-    apiKey: $('apiKey').value.trim(),
-    model: $('model').value
-  });
+  await chrome.storage.local.set(activeSettings());
   setStatus('Kaydedildi.', 'ok');
 });
 
 $('test').addEventListener('click', async () => {
-  await chrome.storage.local.set({ apiKey: $('apiKey').value.trim(), model: $('model').value });
+  await chrome.storage.local.set(activeSettings());
   setStatus('Test ediliyor…', '');
   $('test').disabled = true;
-  chrome.runtime.sendMessage({ type: 'testKey' }, (r) => {
+  chrome.runtime.sendMessage({ type: 'testKey', provider }, (r) => {
     $('test').disabled = false;
     if (r && r.ok) setStatus('Anahtar çalışıyor ✓  Örnek: ' + r.sample, 'ok');
     else setStatus('Başarısız: ' + ((r && r.error) || 'yanıt gelmedi'), 'err');
@@ -235,13 +281,13 @@ $('test').addEventListener('click', async () => {
 });
 
 $('refresh').addEventListener('click', async () => {
-  await chrome.storage.local.set({ apiKey: $('apiKey').value.trim() });
+  await chrome.storage.local.set(activeSettings());
   setStatus('Model listesi alınıyor…', '');
   $('refresh').disabled = true;
-  chrome.runtime.sendMessage({ type: 'listModels' }, async (r) => {
+  chrome.runtime.sendMessage({ type: 'listModels', provider }, async (r) => {
     $('refresh').disabled = false;
     if (r && r.ok) {
-      await chrome.storage.local.set({ modelList: r.models });
+      await chrome.storage.local.set({ [listKey(provider)]: r.models });
       fillModels(r.models, $('model').value);
       setStatus(r.models.length + ' model bulundu.', 'ok');
     } else {

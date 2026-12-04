@@ -5,14 +5,18 @@
  *
  * What this file does:
  *   - receives the array of English subtitle lines from the content script
- *   - translates them in batches with Google AI (Gemini), delivering results as they arrive
+ *   - translates them in batches with Google AI (Gemini) or OpenRouter
+ *     (DeepSeek / Nemotron), delivering results as they arrive
  *   - keeps a translation cache in chrome.storage.local so re-watching is free
  *
- * The API key is read only here; the content script never sees it.
+ * API keys are read only here; the content script never sees them.
  * ========================================================================= */
 
-const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const OPENROUTER_API_BASE = 'https://openrouter.ai/api/v1';
+const DEFAULT_PROVIDER = 'openrouter';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
 const BATCH_LINES = 40;        // subtitle lines per request
 const CONTEXT_LINES = 3;       // preceding lines sent as context (never translated)
 const MAX_CACHE_ENTRIES = 600; // cap on the number of cached batches
@@ -53,7 +57,8 @@ function buildSystemPrompt(keepTerms) {
     '5. Keep numbers, URLs, file names and code identifiers unchanged.',
     '6. A line that is only a marker such as "[MUSIC]" or "- " becomes a short Turkish equivalent',
     '   (for example «[müzik]») or an empty string.',
-    '7. Plain text only: no numbering, no surrounding quotes, no notes, no explanations.'
+    '7. Plain text only: no numbering, no surrounding quotes, no notes, no explanations,',
+    '   no markdown code fences.'
   ]).join('\n');
 }
 
@@ -105,23 +110,61 @@ async function pruneCache() {
   }
 }
 
-/* ------------------------------------------------------------ Gemini API */
+/* ------------------------------------------------------------ providers */
 
-function extractText(data) {
-  const parts = data?.candidates?.[0]?.content?.parts;
-  if (!Array.isArray(parts)) return '';
-  return parts.map((p) => p.text || '').join('');
-}
-
-function describeError(status, data) {
+function describeError(provider, status, data) {
   const m = data?.error?.message;
   if (m) return m;
+
+  if (provider === 'openrouter') {
+    if (status === 401) return 'OpenRouter anahtarı geçersiz veya eksik.';
+    if (status === 402) return 'OpenRouter kredisi yetersiz.';
+    if (status === 404) return 'Bu model OpenRouter üzerinde bulunamadı.';
+    if (status === 429) return 'OpenRouter hız sınırı. Biraz sonra tekrar deneyin.';
+    return 'OpenRouter HTTP hatası ' + status;
+  }
+
   if (status === 400) return 'Geçersiz istek (API anahtarını veya model adını kontrol edin).';
   if (status === 403) return 'Erişim reddedildi — API anahtarı geçersiz veya etkinleştirilmemiş.';
   if (status === 404) return 'Bu model anahtarınız için kullanılamıyor.';
   if (status === 429) return 'Google AI hız sınırı (ücretsiz kota). Biraz sonra tekrar deneyin.';
   return 'HTTP hatası ' + status;
 }
+
+// Both providers are asked for the same JSON array; parse it defensively because
+// some OpenRouter models wrap the array in a markdown code block or an object.
+function parseLines(raw) {
+  let out;
+  try {
+    out = JSON.parse(raw);
+  } catch (e) {
+    const m = String(raw || '').match(/\[[\s\S]*\]/);
+    if (!m) throw new Error('Model yanıtı ayrıştırılamadı.');
+    try { out = JSON.parse(m[0]); } catch (e2) { throw new Error('Model yanıtı ayrıştırılamadı.'); }
+  }
+  if (out && !Array.isArray(out) && Array.isArray(out.lines)) out = out.lines;
+  if (!Array.isArray(out)) throw new Error('Model yanıtı bir dizi değildi.');
+  return out.map((x) => (typeof x === 'string' ? x : String(x ?? '')));
+}
+
+function extractGeminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  return parts.map((p) => p.text || '').join('');
+}
+
+function extractOpenRouterText(data) {
+  const msg = data?.choices?.[0]?.message;
+  if (!msg) return '';
+  const c = msg.content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) {
+    return c.map((p) => (typeof p === 'string' ? p : (p && p.text) || '')).join('');
+  }
+  return '';
+}
+
+/* ------------------------------------------------------------ Gemini API */
 
 async function callGemini(apiKey, model, lines, context, keepTerms) {
   const body = {
@@ -138,7 +181,7 @@ async function callGemini(apiKey, model, lines, context, keepTerms) {
   };
 
   const res = await fetch(
-    API_BASE + '/models/' + encodeURIComponent(model) + ':generateContent',
+    GEMINI_API_BASE + '/models/' + encodeURIComponent(model) + ':generateContent',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -150,23 +193,57 @@ async function callGemini(apiKey, model, lines, context, keepTerms) {
   try { data = await res.json(); } catch (e) { /* non-JSON body */ }
 
   if (!res.ok) {
-    const err = new Error(describeError(res.status, data));
+    const err = new Error(describeError('gemini', res.status, data));
     err.status = res.status;
     throw err;
   }
 
-  const raw = extractText(data);
-  let out;
-  try {
-    out = JSON.parse(raw);
-  } catch (e) {
-    // the model sometimes wraps the array in a code block
-    const m = raw.match(/\[[\s\S]*\]/);
-    if (!m) throw new Error('Model yanıtı ayrıştırılamadı.');
-    out = JSON.parse(m[0]);
+  return parseLines(extractGeminiText(data));
+}
+
+/* -------------------------------------------------------- OpenRouter API */
+
+async function callOpenRouter(apiKey, model, lines, context, keepTerms) {
+  const body = {
+    model,
+    messages: [
+      { role: 'system', content: buildSystemPrompt(keepTerms) },
+      { role: 'user', content: JSON.stringify({ context, lines }) }
+    ],
+    temperature: 0.3,
+    max_tokens: 4096,
+    stream: false
+  };
+
+  const res = await fetch(OPENROUTER_API_BASE + '/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + apiKey,
+      'HTTP-Referer': 'https://github.com/bburaakk/coursera-turkish-subtitles',
+      'X-Title': 'Canli Turkce Altyazi'
+    },
+    body: JSON.stringify(body)
+  });
+
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* non-JSON body */ }
+
+  if (!res.ok) {
+    const err = new Error(describeError('openrouter', res.status, data));
+    err.status = res.status;
+    throw err;
   }
-  if (!Array.isArray(out)) throw new Error('Model yanıtı bir dizi değildi.');
-  return out.map((x) => (typeof x === 'string' ? x : String(x ?? '')));
+
+  const raw = extractOpenRouterText(data);
+  if (!raw) throw new Error('OpenRouter boş yanıt döndürdü.');
+  return parseLines(raw);
+}
+
+function callModel(provider, apiKey, model, lines, context, keepTerms) {
+  return provider === 'gemini'
+    ? callGemini(apiKey, model, lines, context, keepTerms)
+    : callOpenRouter(apiKey, model, lines, context, keepTerms);
 }
 
 // Align the output length with the input: pad when short, truncate when long.
@@ -177,8 +254,9 @@ function align(out, lines) {
   return fixed;
 }
 
-async function translateBatch(apiKey, model, lines, context, keepTerms) {
-  const key = 'trb:' + model + ':' + (keepTerms ? 'k1' : 'k0') + ':' + hash(JSON.stringify(lines));
+async function translateBatch(provider, apiKey, model, lines, context, keepTerms) {
+  const key = 'trb:' + provider + ':' + model + ':' +
+    (keepTerms ? 'k1' : 'k0') + ':' + hash(JSON.stringify(lines));
   const hit = await cacheGet(key);
   if (hit && Array.isArray(hit.texts) && hit.texts.length === lines.length) {
     return { texts: hit.texts, cached: true };
@@ -187,10 +265,10 @@ async function translateBatch(apiKey, model, lines, context, keepTerms) {
   let lastErr = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      let out = await callGemini(apiKey, model, lines, context, keepTerms);
+      let out = await callModel(provider, apiKey, model, lines, context, keepTerms);
       if (out.length !== lines.length && attempt === 0) {
         // one more attempt with the same input — the second usually aligns
-        out = await callGemini(apiKey, model, lines, context, keepTerms);
+        out = await callModel(provider, apiKey, model, lines, context, keepTerms);
       }
       const texts = align(out, lines);
       await cacheSet(key, texts);
@@ -229,11 +307,29 @@ async function runJob(port, msg, isCancelled) {
   const lines = Array.isArray(msg.lines) ? msg.lines : [];
   if (!lines.length) { safePost(port, { type: 'done', total: 0 }); return; }
 
-  const cfg = await chrome.storage.local.get(['apiKey', 'model', 'keepTerms']);
-  const model = cfg.model || DEFAULT_MODEL;
+  const cfg = await chrome.storage.local.get([
+    'provider', 'keepTerms',
+    'geminiKey', 'geminiModel', 'openrouterKey', 'openrouterModel',
+    'apiKey', 'model'
+  ]);
+
+  const provider = cfg.provider === 'gemini' ? 'gemini' : DEFAULT_PROVIDER;
+  const apiKey = provider === 'gemini'
+    ? (cfg.geminiKey || cfg.apiKey || '')
+    : (cfg.openrouterKey || '');
+  const model = provider === 'gemini'
+    ? (cfg.geminiModel || cfg.model || DEFAULT_GEMINI_MODEL)
+    : (cfg.openrouterModel || DEFAULT_OPENROUTER_MODEL);
   const keepTerms = cfg.keepTerms !== false;
-  if (!cfg.apiKey) {
-    safePost(port, { type: 'error', code: 'nokey', message: 'Google AI anahtarı ayarlanmamış.' });
+
+  if (!apiKey) {
+    safePost(port, {
+      type: 'error',
+      code: 'nokey',
+      message: provider === 'gemini'
+        ? 'Google AI anahtarı ayarlanmamış.'
+        : 'OpenRouter anahtarı ayarlanmamış.'
+    });
     return;
   }
 
@@ -254,7 +350,7 @@ async function runJob(port, msg, isCancelled) {
     if (isCancelled()) return;
     const context = lines.slice(Math.max(0, b.from - CONTEXT_LINES), b.from);
     try {
-      const { texts, cached } = await translateBatch(cfg.apiKey, model, b.lines, context, keepTerms);
+      const { texts, cached } = await translateBatch(provider, apiKey, model, b.lines, context, keepTerms);
       if (isCancelled()) return;
       done++;
       if (!safePost(port, { type: 'batch', from: b.from, texts, done, total: batches.length, cached })) return;
@@ -279,18 +375,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'listModels') {
     (async () => {
-      const cfg = await chrome.storage.local.get(['apiKey']);
-      if (!cfg.apiKey) return sendResponse({ ok: false, error: 'Önce API anahtarını kaydedin.' });
+      const cfg = await chrome.storage.local.get(['provider', 'geminiKey', 'apiKey']);
+      const provider = msg.provider === 'gemini' || msg.provider === 'openrouter'
+        ? msg.provider
+        : (cfg.provider === 'gemini' ? 'gemini' : DEFAULT_PROVIDER);
       try {
-        const res = await fetch(API_BASE + '/models?pageSize=200', {
-          headers: { 'x-goog-api-key': cfg.apiKey }
-        });
+        if (provider === 'gemini') {
+          const apiKey = cfg.geminiKey || cfg.apiKey;
+          if (!apiKey) return sendResponse({ ok: false, error: 'Önce Gemini anahtarını kaydedin.' });
+          const res = await fetch(GEMINI_API_BASE + '/models?pageSize=200', {
+            headers: { 'x-goog-api-key': apiKey }
+          });
+          const data = await res.json();
+          if (!res.ok) return sendResponse({ ok: false, error: describeError('gemini', res.status, data) });
+          const models = (data.models || [])
+            .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+            .map((m) => String(m.name || '').replace(/^models\//, ''))
+            .filter((n) => /gemini/i.test(n) && !/embedding|aqa|vision/i.test(n))
+            .sort();
+          return sendResponse({ ok: true, models });
+        }
+
+        const res = await fetch(OPENROUTER_API_BASE + '/models');
         const data = await res.json();
-        if (!res.ok) return sendResponse({ ok: false, error: describeError(res.status, data) });
-        const models = (data.models || [])
-          .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-          .map((m) => String(m.name || '').replace(/^models\//, ''))
-          .filter((n) => /gemini/i.test(n) && !/embedding|aqa|vision/i.test(n))
+        if (!res.ok) return sendResponse({ ok: false, error: describeError('openrouter', res.status, data) });
+        const models = (data.data || [])
+          .map((m) => String(m.id || ''))
+          .filter((id) => id && (id.includes('deepseek') || id.includes('nemotron') || id.endsWith(':free')))
           .sort();
         sendResponse({ ok: true, models });
       } catch (e) {
@@ -302,12 +413,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   if (msg.type === 'testKey') {
     (async () => {
-      const cfg = await chrome.storage.local.get(['apiKey', 'model', 'keepTerms']);
-      if (!cfg.apiKey) return sendResponse({ ok: false, error: 'Önce API anahtarını kaydedin.' });
+      const cfg = await chrome.storage.local.get([
+        'provider', 'keepTerms',
+        'geminiKey', 'geminiModel', 'openrouterKey', 'openrouterModel',
+        'apiKey', 'model'
+      ]);
+      const provider = msg.provider === 'gemini' || msg.provider === 'openrouter'
+        ? msg.provider
+        : (cfg.provider === 'gemini' ? 'gemini' : DEFAULT_PROVIDER);
+      const apiKey = provider === 'gemini'
+        ? (cfg.geminiKey || cfg.apiKey || '')
+        : (cfg.openrouterKey || '');
+      const model = provider === 'gemini'
+        ? (cfg.geminiModel || cfg.model || DEFAULT_GEMINI_MODEL)
+        : (cfg.openrouterModel || DEFAULT_OPENROUTER_MODEL);
+
+      if (!apiKey) {
+        return sendResponse({
+          ok: false,
+          error: provider === 'gemini' ? 'Önce Gemini anahtarını kaydedin.' : 'Önce OpenRouter anahtarını kaydedin.'
+        });
+      }
       try {
-        const out = await callGemini(
-          cfg.apiKey,
-          cfg.model || DEFAULT_MODEL,
+        const out = await callModel(
+          provider,
+          apiKey,
+          model,
           ['Hello and welcome to this course.'],
           [],
           cfg.keepTerms !== false

@@ -504,7 +504,9 @@
     for (const k of Object.keys(changes)) {
       if (k === 'enabled') { S.enabled = changes[k].newValue; toggled = true; }
       else if (k === SITE_KEY || APPEARANCE_KEYS.indexOf(k) !== -1) restyle = true;
-      else if (k === 'model' || k === 'apiKey' || k === 'keepTerms') {
+      else if (k === 'model' || k === 'apiKey' || k === 'keepTerms' ||
+               k === 'provider' || k === 'geminiKey' || k === 'openrouterKey' ||
+               k === 'geminiModel' || k === 'openrouterModel') {
         retranslate = true;   // translation cached under the previous setting no longer applies
       }
     }
