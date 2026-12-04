@@ -5,8 +5,7 @@ ve iki dilli olarak (üstte Türkçe, altında orijinal İngilizce) doğrudan
 oynatıcının üzerinde gösteren bir Chrome eklentisi.
 
 > Bu proje, [manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles)
-> projesinin Türkçe uyarlamasıdır. Orijinal eklenti Mohammadreza Sarmadi
-> tarafından Farsça için geliştirilmiş ve MIT lisansı altında yayımlanmıştır.
+> projesinin Türkçe uyarlamasıdır.
 > Ayrıntılar için [Kaynak ve atıf](#kaynak-ve-atıf) bölümüne bakın.
 
 ## Desteklenen siteler
