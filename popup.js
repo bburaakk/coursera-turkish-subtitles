@@ -37,7 +37,8 @@ const MODEL_DEFAULTS = {
 // Mirrors the SITES table in content.js
 const SITE_DEFAULTS = {
   coursera: { bottomOffset: 72 },
-  vimeo: { bottomOffset: 64 }
+  vimeo: { bottomOffset: 64 },
+  udemy: { bottomOffset: 64 }
 };
 
 const APPEARANCE_DEFAULTS = {
@@ -89,6 +90,18 @@ function storedModel(g, p) {
 function updateProviderUI() {
   $('openrouterFields').style.display = provider === 'openrouter' ? '' : 'none';
   $('geminiFields').style.display = provider === 'gemini' ? '' : 'none';
+}
+
+// The video silently stays untranslated when the selected provider has no
+// key, so say it in the panel instead of leaving the field looking optional.
+function warnMissingKey() {
+  const id = provider === 'gemini' ? 'geminiKey' : 'openrouterKey';
+  const label = provider === 'gemini' ? 'Google AI' : 'OpenRouter';
+  if ($(id).value.trim()) {
+    setStatus('', '');
+    return;
+  }
+  setStatus(label + ' anahtarı kaydedilmemiş — anahtarı yazıp Kaydet\'e basın.', 'err');
 }
 
 // Is the font installed on this machine? Measure the text width against three
@@ -205,7 +218,7 @@ async function load() {
     line.querySelector('b').textContent = site.label;
   } else {
     line.className = 'siteline off';
-    line.innerHTML = '<b>Bu sayfa desteklenmiyor.</b> Şu an Coursera ve Vimeo. Çeviri ayarlarını buradan değiştirebilirsiniz.';
+    line.innerHTML = '<b>Bu sayfa desteklenmiyor.</b> Şu an Coursera, Udemy ve Vimeo. Çeviri ayarlarını buradan değiştirebilirsiniz.';
     $('appearance').classList.add('dim');
   }
 
@@ -232,6 +245,8 @@ async function load() {
     void chrome.runtime.lastError;
     if (r && r.ok) $('cacheInfo').textContent = 'Çeviri önbelleği: ' + r.count + ' grup';
   });
+
+  warnMissingKey();
 }
 
 /* -------------------------------------------------------------- wiring */
@@ -244,8 +259,17 @@ $('provider').addEventListener('change', async () => {
   const stored = await chrome.storage.local.get(null);
   const g = Object.assign({}, GLOBAL_DEFAULTS, stored);
   fillModels(stored[listKey(provider)], storedModel(g, provider));
-  setStatus('', '');
+  warnMissingKey();
 });
+
+// Keys used to need the save button; typing one and switching straight to the
+// video left it unsaved.
+for (const id of ['geminiKey', 'openrouterKey']) {
+  $(id).addEventListener('change', async () => {
+    await chrome.storage.local.set({ [id]: $(id).value.trim() });
+    setStatus('Anahtar kaydedildi.', 'ok');
+  });
+}
 
 $('enabled').addEventListener('change', () =>
   chrome.storage.local.set({ enabled: $('enabled').checked }));

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Canlı Türkçe Altyazı",
-  "version": "1.3.0",
-  "description": "Coursera ve Vimeo videolarına Google AI (Gemini) ile canlı Türkçe altyazı ekler.",
+  "version": "1.4.0",
+  "description": "Coursera, Udemy ve Vimeo videolarına yapay zekâ ile canlı Türkçe altyazı ekler.",
   "permissions": [
     "storage"
   ],
@@ -10,7 +10,9 @@
     "https://generativelanguage.googleapis.com/*",
     "https://openrouter.ai/*",
     "https://*.coursera.org/*",
-    "https://*.vimeo.com/*"
+    "https://*.vimeo.com/*",
+    "https://*.udemy.com/*",
+    "https://*.udemycdn.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -29,6 +31,13 @@
       "css": ["overlay.css"],
       "run_at": "document_idle",
       "all_frames": true
+    },
+    {
+      "matches": ["https://udemy.com/*", "https://*.udemy.com/*"],
+      "js": ["content.js"],
+      "css": ["overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ],
   "action": {

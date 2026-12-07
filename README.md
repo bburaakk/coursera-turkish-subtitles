@@ -1,7 +1,7 @@
 # Canlı Türkçe Altyazı
 
-Coursera ve Vimeo videolarındaki İngilizce altyazıyı anında Türkçeye çeviren
-ve iki dilli olarak (üstte Türkçe, altında orijinal İngilizce) doğrudan
+Coursera, Udemy ve Vimeo videolarındaki İngilizce altyazıyı anında Türkçeye
+çeviren ve iki dilli olarak (üstte Türkçe, altında orijinal İngilizce) doğrudan
 oynatıcının üzerinde gösteren bir Chrome eklentisi.
 
 > Bu proje, [manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles)
@@ -14,6 +14,7 @@ oynatıcının üzerinde gösteren bir Chrome eklentisi.
 |---|---|---|
 | Coursera | `video.textTracks` | test edildi |
 | Vimeo | `video.textTracks` | vimeo.com video sayfasında test edildi |
+| Udemy | Ders API'si (`asset.captions` → VTT) | eklendi, Udemy hesabıyla test edilmedi |
 
 Eklenti hangi sitede çalıştığını kendisi algılar, o sitenin altyazı kaynağını
 kullanır ve görünüm ayarlarını yine o siteye özel uygular.
@@ -36,6 +37,13 @@ Uygulamada gerekli olan iki ince ayar:
   bulunur. Bu yüzden kullanılabilir altyazı izi taşıyan video kazanır; alan
   yalnızca eşitlik bozucudur.
 
+Udemy'de altyazılar `video.textTracks` üzerinde durmaz; oynatıcı kendi CC
+menüsünü ders API'sinden (`asset.captions`) kurar. Bu yüzden Udemy kaynağı,
+ders sayfasının adresinden ders kimliğini alır, API'den İngilizce altyazıyı
+seçer (eğitmenin yüklediği iz, otomatik olana tercih edilir) ve VTT dosyasını
+indirir. VTT dosyaları Udemy CDN'inde, sayfadan farklı bir origin'de olduğu
+için indirme işini host iznine sahip service worker yapar.
+
 Çeviri iki sağlayıcıdan biriyle yapılır; popup'tan seçilir:
 
 | Sağlayıcı | Varsayılan model | Not |
@@ -45,8 +53,9 @@ Uygulamada gerekli olan iki ince ayar:
 
 Ortak çeviri akışı:
 
-- Tüm altyazı satır satır değil, 40 satırlık gruplar hâlinde gönderilir; böylece
-  birden fazla altyazıya bölünmüş cümleler doğru çevrilir.
+- Tüm altyazı satır satır değil, gruplar hâlinde gönderilir (Gemini'de 40,
+  OpenRouter'da 20 satır); böylece birden fazla altyazıya bölünmüş cümleler
+  doğru çevrilir ve OpenRouter'da uzun grupların takılması önlenir.
 - Her grubun önündeki üç satır bağlam olarak gönderilir (çevrilmez).
 - Gemini'de çıktı `responseSchema` ile string dizisine zorlanır; OpenRouter'da
   modelden JSON dizisi istenir ve yanıt savunmalı biçimde ayrıştırılır. Böylece
@@ -88,6 +97,11 @@ Eklenti simgesine tıklayın ve önce **Sağlayıcı**yı seçin.
 Varsayılan model `deepseek/deepseek-v4.1-flash-1017`. Ücretsiz denemek için
 `nvidia/nemotron-3-ultra-550b-a55b:free` gibi `:free` modelleri seçebilirsiniz.
 
+Altyazı gelmiyorsa **Anahtarı test et** düğmesi hatayı gösterir: 401 anahtar
+geçersiz, 402 kredi yetersiz, 404 model bulunamadı demektir. Anahtar kaydedilmeden
+video sekmesine geçilirse eklenti artık katmanda «OpenRouter anahtarı
+ayarlanmamış» uyarısı gösterir; anahtar alanı değiştiğinde otomatik kaydedilir.
+
 ### Google AI (Gemini)
 
 1. Ücretsiz anahtarı <https://aistudio.google.com/apikey> adresinden alın.
@@ -127,11 +141,16 @@ seçimin, yazı tipi yoksa metnin bozulmaması için bir yedek zinciri vardır.
   yok» mesajı gösterilir.
 - YouTube bu mekanizmayla çalışmaz: orada `video.textTracks` boştur ve altyazı
   DOM ile çizilir. Eklemek ayrı bir bağdaştırıcı gerektirir.
+- Udemy'de ders API'sine erişmek için tarayıcıda oturum açmış ve kursa kayıtlı
+  olmak gerekir; aksi halde altyazı listesi gelmez ve «Bu videoda İngilizce
+  altyazı yok» mesajı görünür.
+- Udemy oynatıcısında CC açıksa altyazı iki kez görünür; eklentinin katmanını
+  kullanırken Udemy'nin kendi altyazısını CC menüsünden kapatın.
 - Google AI ücretsiz kotasının hız sınırı vardır. Sınıra takılırsanız videonun
   üzerinde hata mesajı çıkar ve eklenti bir süre sonra yeniden dener.
 - OpenRouter'ın `:free` modellerinde günlük istek sınırı vardır (kredi
-  yüklenmemiş hesaplarda 50 istek/gün). 40 satırlık gruplarla bu, günde yaklaşık
-  2-3 saatlik videoya denk gelir. Ücretli DeepSeek modellerinde bu sınır yoktur.
+  yüklenmemiş hesaplarda 50 istek/gün). 20 satırlık gruplarla bu, günde yaklaşık
+  1-1,5 saatlik videoya denk gelir. Ücretli DeepSeek modellerinde bu sınır yoktur.
 - OpenRouter ücretsiz modellerinde gizlilik ayarlarına dikkat edin; bazı
   modellerde girdilerin eğitim için kullanılmasına izin vermeniz gerekebilir.
 
@@ -154,7 +173,7 @@ kayıt yazın. Çekirdek değişmez.
 | Dosya | Rolü |
 |---|---|
 | `content.js` | Site algılama, altyazı kaynağı bağdaştırıcısı, katman, senkronizasyon |
-| `background.js` | Gemini/OpenRouter çağrıları, gruplama, önbellek, yeniden deneme |
+| `background.js` | Gemini/OpenRouter çağrıları, gruplama, önbellek, yeniden deneme, Udemy CDN'inden VTT indirme |
 | `overlay.css` | Altyazı görünümü |
 | `popup.html/js` | Sağlayıcı, anahtar, model ve görünüm ayarları |
 
@@ -173,11 +192,14 @@ Türkçe uyarlama: [bburaakk](https://github.com/bburaakk)
 
 ## In English
 
-A Chrome extension that adds live Turkish subtitles to Coursera and Vimeo
-videos. It reads the site's own English caption track from the `<video>`
-element (`video.textTracks`, held in `hidden` mode), translates the cues, and
-draws a bilingual overlay on the player — Turkish on top, the original English
-underneath.
+A Chrome extension that adds live Turkish subtitles to Coursera, Udemy and
+Vimeo videos. On Coursera and Vimeo it reads the site's own English caption
+track from the `<video>` element (`video.textTracks`, held in `hidden` mode).
+Udemy does not expose its captions there, so for Udemy the extension reads the
+lecture API's `asset.captions` list, picks the English track, and downloads its
+VTT file through the service worker (the CDN is a different origin). In every
+case it translates the cues and draws a bilingual overlay on the player —
+Turkish on top, the original English underneath.
 
 Translation runs through either **OpenRouter** (default:
 `deepseek/deepseek-v4.1-flash-1017`, plus free Nemotron models) or **Google AI

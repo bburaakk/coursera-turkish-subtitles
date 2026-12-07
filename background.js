@@ -7,6 +7,8 @@
  *   - receives the array of English subtitle lines from the content script
  *   - translates them in batches with Google AI (Gemini) or OpenRouter
  *     (DeepSeek / Nemotron), delivering results as they arrive
+ *   - fetches Udemy caption files from its CDN for the content script, which
+ *     cannot read that origin under the page's CORS rules
  *   - keeps a translation cache in chrome.storage.local so re-watching is free
  *
  * API keys are read only here; the content script never sees them.
@@ -79,6 +81,20 @@ function hash(str) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const FETCH_TIMEOUT_MS = 120000;
+
+// A request that never settles would leave the overlay on "Çevriliyor…"
+// forever. Abort it so the retry/error path can run and the user sees why.
+async function fetchWithTimeout(url, options) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, Object.assign({}, options, { signal: ctrl.signal }));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function safePost(port, msg) {
   try { port.postMessage(msg); return true; } catch (e) { return false; }
 }
@@ -120,7 +136,9 @@ function describeError(provider, status, data) {
     if (status === 401) return 'OpenRouter anahtarı geçersiz veya eksik.';
     if (status === 402) return 'OpenRouter kredisi yetersiz.';
     if (status === 404) return 'Bu model OpenRouter üzerinde bulunamadı.';
-    if (status === 429) return 'OpenRouter hız sınırı. Biraz sonra tekrar deneyin.';
+    if (status === 429) {
+      return 'OpenRouter hız sınırı. Ücretsiz modelde günlük sınır dolmuş olabilir; biraz sonra tekrar deneyin ya da Gemini\'ye geçin.';
+    }
     return 'OpenRouter HTTP hatası ' + status;
   }
 
@@ -142,7 +160,15 @@ function parseLines(raw) {
     if (!m) throw new Error('Model yanıtı ayrıştırılamadı.');
     try { out = JSON.parse(m[0]); } catch (e2) { throw new Error('Model yanıtı ayrıştırılamadı.'); }
   }
-  if (out && !Array.isArray(out) && Array.isArray(out.lines)) out = out.lines;
+  // Some models double-encode the array as a string or wrap it in an object.
+  if (typeof out === 'string') {
+    try { out = JSON.parse(out); } catch (e) {}
+  }
+  if (out && !Array.isArray(out)) {
+    for (const k of ['lines', 'translations', 'subtitles', 'result']) {
+      if (Array.isArray(out[k])) { out = out[k]; break; }
+    }
+  }
   if (!Array.isArray(out)) throw new Error('Model yanıtı bir dizi değildi.');
   return out.map((x) => (typeof x === 'string' ? x : String(x ?? '')));
 }
@@ -180,7 +206,7 @@ async function callGemini(apiKey, model, lines, context, keepTerms) {
     }
   };
 
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     GEMINI_API_BASE + '/models/' + encodeURIComponent(model) + ':generateContent',
     {
       method: 'POST',
@@ -195,6 +221,8 @@ async function callGemini(apiKey, model, lines, context, keepTerms) {
   if (!res.ok) {
     const err = new Error(describeError('gemini', res.status, data));
     err.status = res.status;
+    const retryAfter = Number(res.headers.get('retry-after'));
+    if (Number.isFinite(retryAfter) && retryAfter > 0) err.retryAfter = retryAfter;
     throw err;
   }
 
@@ -212,10 +240,15 @@ async function callOpenRouter(apiKey, model, lines, context, keepTerms) {
     ],
     temperature: 0.3,
     max_tokens: 4096,
+    // Subtitle translation needs no chain of thought. OpenRouter models often
+    // reason at "high" effort by default (DeepSeek does), spending the whole
+    // max_tokens budget thinking and returning an empty or truncated answer.
+    // Turning it off keeps translation fast and the output intact.
+    reasoning: { enabled: false },
     stream: false
   };
 
-  const res = await fetch(OPENROUTER_API_BASE + '/chat/completions', {
+  const res = await fetchWithTimeout(OPENROUTER_API_BASE + '/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -232,11 +265,20 @@ async function callOpenRouter(apiKey, model, lines, context, keepTerms) {
   if (!res.ok) {
     const err = new Error(describeError('openrouter', res.status, data));
     err.status = res.status;
+    const retryAfter = Number(res.headers.get('retry-after'));
+    if (Number.isFinite(retryAfter) && retryAfter > 0) err.retryAfter = retryAfter;
     throw err;
   }
 
   const raw = extractOpenRouterText(data);
-  if (!raw) throw new Error('OpenRouter boş yanıt döndürdü.');
+  if (!raw) {
+    // finish_reason "length" with no text means the model spent the whole
+    // max_tokens budget (usually on reasoning) and never wrote an answer.
+    const reason = data?.choices?.[0]?.finish_reason;
+    throw new Error(reason === 'length'
+      ? 'Model yanıtı max_tokens sınırında kesildi.'
+      : 'OpenRouter boş yanıt döndürdü.');
+  }
   return parseLines(raw);
 }
 
@@ -254,7 +296,7 @@ function align(out, lines) {
   return fixed;
 }
 
-async function translateBatch(provider, apiKey, model, lines, context, keepTerms) {
+async function translateBatch(provider, apiKey, model, lines, context, keepTerms, onRetry) {
   const key = 'trb:' + provider + ':' + model + ':' +
     (keepTerms ? 'k1' : 'k0') + ':' + hash(JSON.stringify(lines));
   const hit = await cacheGet(key);
@@ -271,13 +313,25 @@ async function translateBatch(provider, apiKey, model, lines, context, keepTerms
         out = await callModel(provider, apiKey, model, lines, context, keepTerms);
       }
       const texts = align(out, lines);
+      // Some OpenRouter models answer with an empty array (or a batch of
+      // empty strings) instead of failing. Caching that would leave the video
+      // with no Turkish subtitles and no error, forever. Treat it as a failure.
+      if (lines.some((l) => l) && !texts.some((t) => t)) {
+        throw new Error('Model boş çeviri döndürdü.');
+      }
       await cacheSet(key, texts);
       return { texts, cached: false };
     } catch (e) {
       lastErr = e;
       // only transient errors are worth retrying
       if (e.status === 429 || e.status === 500 || e.status === 503 || !e.status) {
-        await sleep([2000, 6000, 15000][attempt]);
+        // A 429 usually says how long to wait in Retry-After; ignoring it
+        // made the retries hit the same limit again.
+        const wait = e.retryAfter
+          ? Math.min(120, Math.max(1, e.retryAfter)) * 1000
+          : [5000, 15000, 30000][attempt];
+        if (onRetry) onRetry(wait);
+        await sleep(wait);
         continue;
       }
       throw e;
@@ -333,13 +387,18 @@ async function runJob(port, msg, isCancelled) {
     return;
   }
 
+  // OpenRouter models can take a long time over a large group (reasoning,
+  // queueing, slower providers). Smaller groups finish sooner and the overlay
+  // gets a translation after every one.
+  const batchLines = provider === 'openrouter' ? 20 : BATCH_LINES;
+
   const batches = [];
-  for (let i = 0; i < lines.length; i += BATCH_LINES) {
-    batches.push({ from: i, lines: lines.slice(i, i + BATCH_LINES) });
+  for (let i = 0; i < lines.length; i += batchLines) {
+    batches.push({ from: i, lines: lines.slice(i, i + batchLines) });
   }
 
   // Start with the batch being watched, move forward, then wrap around to the earlier ones
-  const startB = Math.min(batches.length - 1, Math.max(0, Math.floor((msg.startIndex || 0) / BATCH_LINES)));
+  const startB = Math.min(batches.length - 1, Math.max(0, Math.floor((msg.startIndex || 0) / batchLines)));
   const order = [];
   for (let k = 0; k < batches.length; k++) order.push(batches[(startB + k) % batches.length]);
 
@@ -350,7 +409,10 @@ async function runJob(port, msg, isCancelled) {
     if (isCancelled()) return;
     const context = lines.slice(Math.max(0, b.from - CONTEXT_LINES), b.from);
     try {
-      const { texts, cached } = await translateBatch(provider, apiKey, model, b.lines, context, keepTerms);
+      const { texts, cached } = await translateBatch(
+        provider, apiKey, model, b.lines, context, keepTerms,
+        (waitMs) => safePost(port, { type: 'retry', wait: Math.round(waitMs / 1000) })
+      );
       if (isCancelled()) return;
       done++;
       if (!safePost(port, { type: 'batch', from: b.from, texts, done, total: batches.length, cached })) return;
@@ -466,6 +528,30 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const all = await chrome.storage.local.get(null);
       const keys = Object.keys(all).filter((k) => k.startsWith('trb:'));
       sendResponse({ ok: true, count: keys.length });
+    })();
+    return true;
+  }
+
+  // Udemy serves caption files from its CDN, a different origin from the
+  // page. Only that CDN is fetched, so this cannot be used as an open proxy.
+  if (msg.type === 'fetchVtt') {
+    (async () => {
+      let url;
+      try {
+        url = new URL(msg.url);
+      } catch (e) {
+        return sendResponse({ ok: false, error: 'Geçersiz altyazı adresi.' });
+      }
+      if (url.protocol !== 'https:' || !/(^|\.)udemycdn\.com$/i.test(url.hostname)) {
+        return sendResponse({ ok: false, error: 'İzin verilmeyen altyazı adresi.' });
+      }
+      try {
+        const res = await fetch(url.toString());
+        if (!res.ok) return sendResponse({ ok: false, error: 'HTTP ' + res.status });
+        sendResponse({ ok: true, text: await res.text() });
+      } catch (e) {
+        sendResponse({ ok: false, error: String((e && e.message) || e) });
+      }
     })();
     return true;
   }
