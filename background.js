@@ -8,7 +8,8 @@
  *   - translates them in batches with Google AI (Gemini) or OpenRouter
  *     (DeepSeek / Nemotron), delivering results as they arrive
  *   - fetches Udemy caption files from its CDN for the content script, which
- *     cannot read that origin under the page's CORS rules
+ *     cannot read that origin under the page's CORS rules (and, on the same
+ *     terms, YouTube timedtext tracks for embedded players)
  *   - keeps a translation cache in chrome.storage.local so re-watching is free
  *
  * API keys are read only here; the content script never sees them.
@@ -28,39 +29,36 @@ const MAX_CACHE_ENTRIES = 600; // cap on the number of cached batches
 // translation straight from the cache and look like it had no effect.
 const TERMS_RULE = {
   keep: [
-    '4. Do NOT translate technical, product or brand terms. Keep them in their original Latin',
-    '   script inside the Turkish sentence (for example: AI, prompt, model, dataset, API,',
-    '   machine learning, Google Workspace, Gemini). Inflect only the Turkish around them so',
-    '   the sentence still reads as fluent, natural Turkish.'
+    '4. Keep technical, product and brand terms untranslated in their Latin form inside the',
+    '   Turkish sentence (AI, prompt, API, machine learning, Gemini); adapt only the Turkish',
+    '   grammar around them.'
   ],
   adapt: [
-    '4. Technical and product terms: use the form Turkish speakers actually use — either the',
-    '   standard Turkish term (AI → yapay zekâ) or the Latin original when that is what people',
-    '   say (prompt → prompt, machine learning → makine öğrenmesi, Google Workspace → Google Workspace, Gemini → Gemini).'
+    '4. Technical terms: use the form people actually say — the standard Turkish term when',
+    '   there is one (AI → yapay zekâ, machine learning → makine öğrenmesi), otherwise the',
+    '   Latin original (prompt, API, Gemini).'
   ]
 };
 
+// Kept terse on purpose: this prompt is resent with every batch, so its length
+// is paid per request. Every rule that affects the output shape (exact line
+// count, fragment boundaries, plain text) stays; only the explanations went.
 function buildSystemPrompt(keepTerms) {
   return [
-    'You translate English subtitle lines from online course videos into natural, fluent Turkish.',
-    '',
-    'Input: a JSON object with "context" (previous English lines, for continuity only) and "lines"',
-    '(a JSON array of English subtitle lines to translate, in order).',
+    'You translate English subtitle lines from online course videos into natural Turkish.',
+    'Input JSON: "context" = previous lines for continuity only, "lines" = lines to translate.',
     'Output: a JSON array of Turkish strings.',
-    '',
-    'Hard rules:',
-    '1. The output array MUST contain exactly one element per element of "lines", in the same order.',
-    '   Never merge, split, drop, reorder or add lines. Never translate the "context" lines.',
-    '2. Each line is a subtitle fragment and a sentence usually continues across several lines.',
-    '   Translate so the lines read correctly when played in sequence, but keep the fragment boundaries.',
-    '3. Fluency comes first. Write the Turkish a person would actually say, not a word-by-word',
-    '   rendering of the English. Use correct Turkish spelling and characters (ç, ğ, ı, İ, ö, ş, ü).'
+    'Rules:',
+    '1. Exactly one output per "lines" element, same order. Never merge, split, drop, add or',
+    '   reorder lines; never translate "context".',
+    '2. Sentences usually span several lines: translate so the fragments read correctly in',
+    '   sequence, keeping the fragment boundaries.',
+    '3. Fluency first: the Turkish a person would say, not word-for-word. Correct Turkish',
+    '   spelling and characters (ç, ğ, ı, İ, ö, ş, ü).'
   ].concat(keepTerms ? TERMS_RULE.keep : TERMS_RULE.adapt).concat([
     '5. Keep numbers, URLs, file names and code identifiers unchanged.',
-    '6. A line that is only a marker such as "[MUSIC]" or "- " becomes a short Turkish equivalent',
-    '   (for example «[müzik]») or an empty string.',
-    '7. Plain text only: no numbering, no surrounding quotes, no notes, no explanations,',
-    '   no markdown code fences.'
+    '6. A marker-only line ("[MUSIC]", "- ") becomes a short Turkish equivalent ("[müzik]") or empty.',
+    '7. Plain text only: no numbering, quotes, notes, explanations or markdown fences.'
   ]).join('\n');
 }
 
@@ -192,6 +190,17 @@ function extractOpenRouterText(data) {
 
 /* ------------------------------------------------------------ Gemini API */
 
+// Bound the answer to what the batch can legitimately need. Real batches come
+// back at ~17 output tokens per line (dense ones up to ~45); a fixed wide-open
+// budget instead lets a reasoning-leaning model burn thousands of paid output
+// tokens on one batch before returning nothing usable. 64/line keeps generous
+// headroom over the densest real batch while capping that waste; the 1024
+// floor covers the single-line key test and short final batches.
+function outputTokenCap(lines) {
+  const n = Array.isArray(lines) ? lines.length : 0;
+  return Math.min(4096, Math.max(1024, n * 64));
+}
+
 async function callGemini(apiKey, model, lines, context, keepTerms) {
   const body = {
     systemInstruction: { parts: [{ text: buildSystemPrompt(keepTerms) }] },
@@ -201,6 +210,7 @@ async function callGemini(apiKey, model, lines, context, keepTerms) {
     }],
     generationConfig: {
       temperature: 0.3,
+      maxOutputTokens: outputTokenCap(lines),
       responseMimeType: 'application/json',
       responseSchema: { type: 'ARRAY', items: { type: 'STRING' } }
     }
@@ -239,7 +249,7 @@ async function callOpenRouter(apiKey, model, lines, context, keepTerms) {
       { role: 'user', content: JSON.stringify({ context, lines }) }
     ],
     temperature: 0.3,
-    max_tokens: 4096,
+    max_tokens: outputTokenCap(lines),
     // Subtitle translation needs no chain of thought. OpenRouter models often
     // reason at "high" effort by default (DeepSeek does), spending the whole
     // max_tokens budget thinking and returning an empty or truncated answer.
@@ -387,10 +397,13 @@ async function runJob(port, msg, isCancelled) {
     return;
   }
 
-  // OpenRouter models can take a long time over a large group (reasoning,
-  // queueing, slower providers). Smaller groups finish sooner and the overlay
-  // gets a translation after every one.
-  const batchLines = provider === 'openrouter' ? 20 : BATCH_LINES;
+  // One batch size for every provider. The system prompt is resent with each
+  // request and dominates the input of a 20-line batch (~370 of ~560 tokens in
+  // real logs), so larger batches are the single biggest cost lever: at 40
+  // lines the prompt is paid half as often per line, and a 40-line answer
+  // (~700 output tokens) still finishes in a few seconds with reasoning off.
+  // The outputTokenCap above bounds what a misbehaving model can spend on it.
+  const batchLines = BATCH_LINES;
 
   const batches = [];
   for (let i = 0; i < lines.length; i += batchLines) {
@@ -533,8 +546,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   // Udemy serves caption files from its CDN, a different origin from the
-  // page. Only that CDN is fetched, so this cannot be used as an open proxy.
-  if (msg.type === 'fetchVtt') {
+  // page. YouTube timedtext is fetched the same way when the player sits in
+  // an embed frame (different origin from www.youtube.com), and X resolves
+  // its caption playlists through the syndication endpoint and the
+  // video.twimg.com media CDN. Only those origins/paths are fetched, so this
+  // cannot be used as an open proxy.
+  if (msg.type === 'fetchVtt' || msg.type === 'fetchCaption') {
     (async () => {
       let url;
       try {
@@ -542,11 +559,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } catch (e) {
         return sendResponse({ ok: false, error: 'Geçersiz altyazı adresi.' });
       }
-      if (url.protocol !== 'https:' || !/(^|\.)udemycdn\.com$/i.test(url.hostname)) {
+      const isYouTube = msg.type === 'fetchCaption' &&
+        /(^|\.)youtube\.com$/i.test(url.hostname) && url.pathname === '/api/timedtext';
+      const isXMedia = msg.type === 'fetchCaption' && (
+        (url.hostname === 'cdn.syndication.twimg.com' && url.pathname === '/tweet-result') ||
+        (url.hostname === 'video.twimg.com' &&
+          (/\.(m3u8|vtt|srt)$/i.test(url.pathname) || url.pathname.indexOf('/subtitles/') === 0))
+      );
+      const allowed = url.protocol === 'https:' && (isYouTube || isXMedia ||
+        (msg.type === 'fetchVtt' && /(^|\.)udemycdn\.com$/i.test(url.hostname)));
+      if (!allowed) {
         return sendResponse({ ok: false, error: 'İzin verilmeyen altyazı adresi.' });
       }
       try {
-        const res = await fetch(url.toString());
+        const res = await fetch(url.toString(), isYouTube ? { credentials: 'include' } : {});
         if (!res.ok) return sendResponse({ ok: false, error: 'HTTP ' + res.status });
         sendResponse({ ok: true, text: await res.text() });
       } catch (e) {

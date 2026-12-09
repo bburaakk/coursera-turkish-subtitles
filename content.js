@@ -11,7 +11,12 @@
  *   SOURCES — how to obtain cues. 'texttracks' reads the site's own caption
  *             track from video.textTracks; keeping the track in mode='hidden'
  *             loads the cues with exact timings without the browser drawing
- *             them, so we can draw them ourselves.
+ *             them, so we can draw them ourselves. 'youtube' cannot use
+ *             textTracks (YouTube draws captions itself), so it takes the
+ *             caption body the player fetched — handed over by the MAIN-world
+ *             bridge in youtube-main.js — or a player caption track. 'x'
+ *             resolves the tweet's HLS master playlist (via the public
+ *             syndication endpoint) and reads its subtitle rendition.
  *
  * Everything below the source layer — overlay, sync, batching, cache — is
  * shared by every site.
@@ -24,6 +29,33 @@
   const TAG = '[tr-sub]';
 
   /* --------------------------------------------------------------- sites */
+
+  // YouTube is a single-page app: the video changes with ?v= (watch), the
+  // path segment (shorts/live/embed), without a page load. The video id is
+  // both the "is a video page" test and the identity the watchdog keys on.
+  function ytVideoId() {
+    const p = location.pathname;
+    if (p === '/watch') return new URLSearchParams(location.search).get('v');
+    const m = p.match(/^\/(?:shorts|live|embed|v)\/([\w-]{6,20})/);
+    return m ? m[1] : null;
+  }
+
+  // Which tweet does this <video> belong to? The tweet article carries the
+  // timestamp link (/user/status/123…); the focused/modal player lives on
+  // the status page itself, whose URL has the id. Timeline articles are
+  // recycled while scrolling, so the id is re-derived per check, not cached.
+  function xTweetId(video) {
+    try {
+      const art = video && video.closest ? video.closest('article') : null;
+      if (art) {
+        const a = art.querySelector('a[href*="/status/"]');
+        const m = a && a.getAttribute('href').match(/\/status\/(\d+)/);
+        if (m) return m[1];
+      }
+    } catch (e) {}
+    const m = location.pathname.match(/\/status\/(\d+)/);
+    return m ? m[1] : null;
+  }
 
   const SITES = [
     {
@@ -48,6 +80,41 @@
       // Only a lecture page has a player worth attaching to; course landing
       // pages also hold preview videos.
       active: () => /\/learn\/lecture\/\d+/.test(location.pathname),
+      defaults: { bottomOffset: 64 }
+    },
+    {
+      id: 'youtube',
+      label: 'YouTube',
+      source: 'youtube',
+      match: (h) => /(^|\.)(youtube\.com|youtube-nocookie\.com)$/i.test(h),
+      // A watch/shorts/live/embed page. The homepage holds hover-preview
+      // videos that must never be picked up.
+      active: () => !!ytVideoId(),
+      pathKey: () => ytVideoId() || location.pathname,
+      // The media src is a blob URL that changes with every format switch;
+      // the video id above is the real identity.
+      ignoreSrc: true,
+      // #movie_player fills the player box; the video's own parent (the
+      // html5 container) sits inside it and clips absolutely positioned
+      // children differently per layout.
+      host: () => document.querySelector('#movie_player') || document.querySelector('video')?.parentElement,
+      defaults: { bottomOffset: 80 }
+    },
+    {
+      id: 'x',
+      label: 'X',
+      source: 'x',
+      match: (h) => /(^|\.)(x|twitter)\.com$/i.test(h),
+      // Every page can hold a player (timeline, status, modal); candidate()
+      // decides which video is worth attaching to. Identity is the tweet
+      // the picked video belongs to — timeline articles recycle while
+      // scrolling, so the pathname alone cannot key the attach.
+      pathKey: () => {
+        const v = pickVideo();
+        const id = v && xTweetId(v);
+        return id ? 'x:' + id : location.pathname;
+      },
+      ignoreSrc: true,
       defaults: { bottomOffset: 64 }
     }
   ];
@@ -94,7 +161,10 @@
 
   /* ------------------------------------------------------------- helpers */
 
-  const log = (...a) => console.debug(TAG, SITE.id, ...a);
+  // X diagnostics must be visible at the console's default filter level
+  // (console.debug is hidden unless "Verbose" is enabled), otherwise a
+  // failing X attach leaves no trace a user can report.
+  const log = (...a) => (SITE.id === 'x' ? console.log : console.debug)(TAG, SITE.id, ...a);
 
   // Clean VTT text: strip tags and decode entities
   const DECODER = document.createElement('textarea');
@@ -135,6 +205,179 @@
       out.push({ s, e, en, flat: flat(en) });
     }
     return out.sort((a, b) => a.s - b.s);
+  }
+
+  // YouTube timedtext, json3 flavour: events carry tStartMs/dDurationMs and
+  // text in segs[].utf8. Auto-captions continue a cue with later "aAppend"
+  // events whose text belongs to the previous cue, so those are merged and
+  // the previous cue's end extended instead of becoming a fragment cue.
+  function finishTimedCues(list) {
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].e === null) list[i].e = (i + 1 < list.length ? list[i + 1].s : list[i].s + 2);
+    }
+    const out = [];
+    for (const c of list) {
+      if (!(c.e > c.s)) continue;
+      const en = cleanCue(c.en);
+      if (!en) continue;
+      out.push({ s: c.s, e: c.e, en, flat: flat(en) });
+    }
+    return out.sort((a, b) => a.s - b.s);
+  }
+
+  function parseJson3(text) {
+    let data;
+    try { data = JSON.parse(text); } catch (e) { return []; }
+    const events = data && Array.isArray(data.events) ? data.events : [];
+    const list = [];
+    for (const ev of events) {
+      if (!ev || !Array.isArray(ev.segs) || !ev.segs.length) continue;
+      const raw = ev.segs.map((sg) => (sg && typeof sg.utf8 === 'string' ? sg.utf8 : '')).join('');
+      if (!raw) continue;
+      const s = Number(ev.tStartMs || 0) / 1000;
+      const e = ev.dDurationMs != null ? s + Number(ev.dDurationMs) / 1000 : null;
+      if (ev.aAppend && list.length) {
+        const prev = list[list.length - 1];
+        prev.en += raw;
+        if (e !== null) prev.e = prev.e === null ? e : Math.max(prev.e, e);
+        continue;
+      }
+      list.push({ s, e, en: raw });
+    }
+    return finishTimedCues(list);
+  }
+
+  // srv3 flavour (the default fmt when none is requested): <p t="ms" d="ms">
+  // elements whose <s> children carry the words.
+  function parseSrv3(text) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(String(text || ''), 'text/xml'); } catch (e) { return []; }
+    if (!doc || doc.querySelector('parsererror')) return [];
+    const list = [];
+    for (const p of Array.from(doc.querySelectorAll('p'))) {
+      const s = Number(p.getAttribute('t') || 0) / 1000;
+      const d = p.getAttribute('d');
+      const segEls = p.querySelectorAll('s');
+      const raw = segEls.length
+        ? Array.from(segEls).map((x) => x.textContent || '').join('')
+        : p.textContent || '';
+      list.push({ s, e: d ? s + Number(d) / 1000 : null, en: raw });
+    }
+    return finishTimedCues(list);
+  }
+
+  // TTML flavour (some HLS subtitle renditions are TTML segments instead of
+  // WebVTT): <p begin="HH:MM:SS.mmm" end="…">text</p> under <body>.
+  function parseTtml(text) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(String(text || ''), 'text/xml'); } catch (e) { return []; }
+    if (!doc || doc.querySelector('parsererror')) return [];
+    const toSec = (v) => {
+      const m = String(v || '').trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?$/);
+      if (m) return vttSeconds(m[1], m[2], m[3], m[4] || '0');
+      const off = parseFloat(v);
+      return Number.isFinite(off) ? off : 0;
+    };
+    const list = [];
+    for (const p of Array.from(doc.querySelectorAll('p'))) {
+      list.push({
+        s: toSec(p.getAttribute('begin')),
+        e: toSec(p.getAttribute('end')),
+        en: p.textContent || ''
+      });
+    }
+    return finishTimedCues(list);
+  }
+
+  function parseTimedtextBody(text) {
+    const t = String(text || '').trim();
+    if (!t) return [];
+    if (t.charAt(0) === '{') return parseJson3(t);
+    if (t.charAt(0) === '<') return parseSrv3(t);
+    if (t.indexOf('WEBVTT') === 0) return parseVtt(t);
+    return [];
+  }
+
+  // Balanced JSON array starting at text[start] === '[' — used to lift the
+  // captionTracks array out of a ytInitialPlayerResponse script tag.
+  function extractJsonArray(text, start) {
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (c === '\\') esc = true;
+        else if (c === '"') inStr = false;
+      } else if (c === '"') inStr = true;
+      else if (c === '[' || c === '{') depth++;
+      else if (c === ']' || c === '}') {
+        depth--;
+        if (depth === 0) return text.slice(start, i + 1);
+      }
+    }
+    return null;
+  }
+
+  // HLS helpers (the X source). A master playlist lists subtitle renditions
+  // as EXT-X-MEDIA lines; a subtitle media playlist lists .vtt segments with
+  // EXTINF durations. X packs even long videos into a single segment whose
+  // timestamps are already absolute; the offset logic in the X source also
+  // copes with segment-local timing if several segments ever appear.
+  function parseHlsAttrs(line) {
+    const out = {};
+    // Values are quoted when they can contain commas/spaces (URI, NAME) and
+    // bare otherwise (TYPE=SUBTITLES, AUTOSELECT=YES) — accept both forms.
+    const re = /([A-Z][A-Z0-9-]*)=(?:"([^"]*)"|([^,\s]+))/g;
+    let m;
+    while ((m = re.exec(line))) out[m[1]] = m[2] !== undefined ? m[2] : m[3];
+    return out;
+  }
+
+  function parseHlsMaster(text, baseUrl) {
+    const tracks = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      if (line.indexOf('#EXT-X-MEDIA:') !== 0) continue;
+      const a = parseHlsAttrs(line);
+      if ((a.TYPE || '').toUpperCase() !== 'SUBTITLES' || !a.URI) continue;
+      let uri = a.URI;
+      try { uri = new URL(uri, baseUrl).href; } catch (e) {}
+      tracks.push({ uri, language: a.LANGUAGE || '', name: a.NAME || '' });
+    }
+    return tracks;
+  }
+
+  // English wins; a non-English rendition is never picked (the translation
+  // pipeline expects English input, and X would otherwise hand back a
+  // Turkish-spoken video's Turkish track to "translate" into Turkish).
+  // LANGUAGE is normally present ("en-US"), but fall back to NAME
+  // ("en-US (auto-generated)", "English") when a rendition omits it.
+  function pickHlsTrack(tracks) {
+    let best = null, bestScore = -1;
+    for (const t of tracks || []) {
+      const lang = String(t.language || t.name || '').toLowerCase();
+      let base = lang.split(/[-_(\s]/)[0];
+      if (base === 'english') base = 'en';
+      if (base !== 'en') continue;
+      const score = lang === 'en' || lang === 'english' ? 4 : 3;
+      if (score > bestScore) { best = t; bestScore = score; }
+    }
+    return best;
+  }
+
+  function parseHlsMediaPlaylist(text, baseUrl) {
+    const segs = [];
+    let dur = null;
+    for (const raw of String(text || '').split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.indexOf('#EXTINF:') === 0) { dur = parseFloat(line.slice(8)) || 0; continue; }
+      if (line.charAt(0) === '#') continue;
+      let uri = line;
+      try { uri = new URL(uri, baseUrl).href; } catch (e) {}
+      segs.push({ uri, dur: dur || 0 });
+      dur = null;
+    }
+    return segs;
   }
 
   function cueIndexAt(cues, t) {
@@ -411,17 +654,624 @@
       },
       watch() {},
       release() {}
+    },
+
+    /* YouTube draws its captions as DOM, so video.textTracks stays empty and
+       there is nothing to hold in 'hidden' mode. Two sources remain:
+       (a) the caption body the player itself fetched — youtube-main.js (MAIN
+           world) intercepts that timedtext response, token and all, and
+           hands it over; replaying the URL from the extension returns an
+           empty body because the request carries a player-generated token.
+       (b) the caption track list from the player response, fetched through
+           the service worker (this works for embeds and on paths where the
+           token is not demanded).
+       If neither produced English captions, CC is switched on once — exactly
+       what a viewer pressing the CC button does — which makes the player
+       fetch the captions so (a) can see them; our own overlay replaces the
+       native caption window, which is hidden while we are active. */
+    youtube: {
+      tracksByVideo: {},   // videoId -> caption track list (player response)
+      timedByVideo: {},    // videoId -> { body, url, lang, tlang } (player's own fetch)
+      triedFetch: {},      // videoId -> true once the track URL was fetched and came back empty
+      triedStrip: {},      // timedtext url -> true once the tlang-stripped retry was tried
+      domTryAt: {},        // videoId -> last DOM script scan (throttle)
+      ccEnabledFor: null,  // videoId whose CC button we switched on ourselves
+      hideEl: null,        // <style> hiding YouTube's native caption window
+
+      normalizeTrack(t) {
+        return {
+          baseUrl: String((t && t.baseUrl) || ''),
+          languageCode: String((t && t.languageCode) || ''),
+          kind: String((t && t.kind) || ''),
+          vssId: String((t && t.vssId) || ''),
+          name: String((t && t.name) || '')
+        };
+      },
+
+      // Instructor-uploaded English beats auto-generated English; an exact
+      // "en" beats the other English locales. Auto tracks are marked with
+      // kind 'asr' and a vssId like 'a.en'.
+      pickTrack(tracks) {
+        let best = null, bestScore = -1;
+        for (const t of Array.isArray(tracks) ? tracks : []) {
+          const lang = String(t.languageCode || '').toLowerCase();
+          const base = lang.split('-')[0].split('_')[0];
+          if (base !== 'en' || !t.baseUrl) continue;
+          const auto = t.kind === 'asr' || /^a\./i.test(t.vssId || '') || /auto/i.test(t.name || '');
+          const score = auto ? (lang === 'en' ? 2 : 1) : (lang === 'en' ? 4 : 3);
+          if (score > bestScore) { best = t; bestScore = score; }
+        }
+        return best;
+      },
+
+      askMain(videoId) {
+        if (!videoId) return;
+        try {
+          document.dispatchEvent(new CustomEvent('trsub:request-youtube', {
+            detail: { videoId }
+          }));
+        } catch (e) {}
+      },
+
+      async fetchText(url) {
+        try {
+          const reply = await chrome.runtime.sendMessage({ type: 'fetchCaption', url });
+          if (reply && reply.ok && typeof reply.text === 'string' && reply.text.trim()) {
+            return reply.text;
+          }
+          if (reply && !reply.ok) log('youtube fetch', reply.error);
+        } catch (e) {
+          log('youtube fetch', String((e && e.message) || e));
+        }
+        return null;
+      },
+
+      withFmt(url, fmt) {
+        try {
+          const u = new URL(url);
+          if (fmt) u.searchParams.set('fmt', fmt);
+          else u.searchParams.delete('fmt');
+          return u.toString();
+        } catch (e) { return url; }
+      },
+
+      withoutTlang(url) {
+        try {
+          const u = new URL(url);
+          u.searchParams.delete('tlang');
+          return u.toString();
+        } catch (e) { return url; }
+      },
+
+      // YouTube's own caption window is the same English text we draw; left
+      // visible it would double every line. A style element is used because
+      // YouTube re-renders the caption window without touching the <head>.
+      installHide() {
+        const Y = SOURCES.youtube;
+        if (Y.hideEl && Y.hideEl.isConnected) return;
+        let el = document.getElementById('tr-sub-yt-hide');
+        if (!el) {
+          el = document.createElement('style');
+          el.id = 'tr-sub-yt-hide';
+          el.textContent = '.ytp-caption-window-container{display:none!important}';
+        }
+        (document.head || document.documentElement).appendChild(el);
+        Y.hideEl = el;
+      },
+
+      dropHide() {
+        const Y = SOURCES.youtube;
+        try { if (Y.hideEl) Y.hideEl.remove(); } catch (e) {}
+        Y.hideEl = null;
+      },
+
+      ccButton() {
+        return document.querySelector('.ytp-subtitles-button');
+      },
+
+      // Switch CC on the way a viewer would. Returns true only when we
+      // actually flipped it, so it can be flipped back on release —
+      // a CC state the user chose is never touched.
+      enableCc(videoId) {
+        const Y = SOURCES.youtube;
+        const btn = Y.ccButton();
+        if (!btn || btn.getAttribute('aria-pressed') === 'true') return false;
+        Y.installHide();   // hide before the first native caption paints
+        try { btn.click(); } catch (e) { return false; }
+        Y.ccEnabledFor = videoId;
+        return true;
+      },
+
+      restoreCc() {
+        const Y = SOURCES.youtube;
+        if (!Y.ccEnabledFor) return;
+        const btn = Y.ccButton();
+        if (btn && btn.getAttribute('aria-pressed') === 'true') {
+          try { btn.click(); } catch (e) {}
+        }
+        Y.ccEnabledFor = null;
+      },
+
+      // Fallback for when the MAIN-world bridge is unavailable (older
+      // browser): the initial page load embeds the player response —
+      // captionTracks included — in a script tag. SPA navigations do not
+      // replace that tag, hence the videoId match against the same script.
+      domTracks(videoId) {
+        const Y = SOURCES.youtube;
+        const now = Date.now();
+        if (Y.domTryAt[videoId] && now - Y.domTryAt[videoId] < 3000) {
+          return Y.tracksByVideo[videoId] || null;
+        }
+        Y.domTryAt[videoId] = now;
+        try {
+          for (const script of Array.from(document.querySelectorAll('script'))) {
+            const txt = script.textContent || '';
+            const at = txt.indexOf('"captionTracks"');
+            if (at === -1) continue;
+            if (txt.indexOf('"videoId":"' + videoId + '"') === -1) continue;
+            const start = txt.indexOf('[', at);
+            if (start === -1) continue;
+            const slice = extractJsonArray(txt, start);
+            if (!slice) continue;
+            let arr;
+            try { arr = JSON.parse(slice); } catch (e) { continue; }
+            const tracks = (Array.isArray(arr) ? arr : [])
+              .filter((t) => t && t.baseUrl)
+              .map((t) => Y.normalizeTrack({
+                baseUrl: t.baseUrl,
+                languageCode: t.languageCode,
+                kind: t.kind,
+                vssId: t.vssId,
+                name: (t.name && (t.name.simpleText ||
+                  (Array.isArray(t.name.runs) ? t.name.runs.map((r) => r.text || '').join('') : ''))) || ''
+              }));
+            if (tracks.length) {
+              Y.tracksByVideo[videoId] = tracks;
+              return tracks;
+            }
+          }
+        } catch (e) {}
+        return Y.tracksByVideo[videoId] || null;
+      },
+
+      // The watch page's main player wins by size in pickVideo; the extra
+      // viewport test keeps recommendation previews and the off-screen
+      // neighbours of the Shorts feed out of the candidate list.
+      candidate(video) {
+        if (!ytVideoId()) return false;
+        const r = video.getBoundingClientRect();
+        if (r.width * r.height <= 10000) return false;
+        return r.bottom > 0 && r.top < window.innerHeight &&
+               r.right > 0 && r.left < window.innerWidth;
+      },
+
+      async acquire(video, token, alive) {
+        const Y = SOURCES.youtube;
+        const videoId = ytVideoId();
+        if (!videoId) return null;
+        const t0 = Date.now();
+        let lastAsk = 0;
+
+        while (alive(token)) {
+          // (a) The player's own timedtext fetch — English, not auto-translated.
+          const timed = Y.timedByVideo[videoId];
+          if (timed && timed.body) {
+            const langBase = String(timed.lang || '').toLowerCase().split('-')[0];
+            if (langBase === 'en' && !timed.tlang) {
+              Y.installHide();
+              return { body: timed.body, url: timed.url };
+            }
+            // The player fetched a translation (tlang) because that is the
+            // viewer's caption preference: retry the same request without it.
+            if (langBase === 'en' && timed.tlang && !Y.triedStrip[timed.url]) {
+              Y.triedStrip[timed.url] = true;
+              const text = await Y.fetchText(Y.withoutTlang(timed.url));
+              if (!alive(token)) return null;
+              if (text && parseTimedtextBody(text).length) {
+                Y.installHide();
+                return { body: text, url: timed.url };
+              }
+            }
+          }
+
+          // (b) Player caption track, fetched through the service worker.
+          const tracks = Y.tracksByVideo[videoId] || Y.domTracks(videoId);
+          const track = Y.pickTrack(tracks);
+          if (track && !Y.triedFetch[videoId]) {
+            Y.triedFetch[videoId] = true;
+            let text = await Y.fetchText(Y.withFmt(track.baseUrl, 'json3'));
+            if (!text) text = await Y.fetchText(Y.withFmt(track.baseUrl, null));
+            if (!alive(token)) return null;
+            if (text && parseTimedtextBody(text).length) {
+              Y.installHide();
+              return { track, body: text };
+            }
+            log('youtube track fetch empty', videoId);
+          }
+
+          // (c) Nothing yet: switch CC on once so the player makes its own
+          // (token-carrying) caption fetch for the bridge to intercept.
+          // Without any track information at all, wait a few seconds first —
+          // the player response usually arrives on its own.
+          const elapsed = Date.now() - t0;
+          if (Y.ccEnabledFor !== videoId &&
+              ((track && Y.triedFetch[videoId]) || (!track && elapsed > 5000))) {
+            if (Y.enableCc(videoId)) log('youtube cc enabled', videoId);
+          }
+
+          if (Date.now() - lastAsk > 2000) {
+            lastAsk = Date.now();
+            Y.askMain(videoId);
+          }
+          if (elapsed > 20000) break;
+          await sleep(400);
+        }
+        if (!alive(token)) return null;
+
+        const track = Y.pickTrack(Y.tracksByVideo[videoId] || Y.domTracks(videoId));
+        if (track) {
+          Y.installHide();
+          return { track };   // cues() makes a final attempt (and re-checks the bridge cache)
+        }
+        // Nothing usable: leave the player's own caption UI as it was.
+        Y.dropHide();
+        Y.restoreCc();
+        return null;
+      },
+
+      async cues(handle, token, alive) {
+        const Y = SOURCES.youtube;
+        if (handle && handle.body) {
+          const cues = parseTimedtextBody(handle.body);
+          if (cues.length) return cues;
+        }
+        // By the time a queued track fetch runs, the bridge may have the
+        // player's own copy already.
+        const videoId = ytVideoId();
+        const timed = videoId && Y.timedByVideo[videoId];
+        if (timed && timed.body && !timed.tlang &&
+            String(timed.lang || '').toLowerCase().split('-')[0] === 'en') {
+          const cues = parseTimedtextBody(timed.body);
+          if (cues.length) return cues;
+        }
+        const track = handle && handle.track;
+        if (!track) return null;
+        let text = await Y.fetchText(Y.withFmt(track.baseUrl, 'json3'));
+        if (!alive(token)) return null;
+        let cues = text ? parseTimedtextBody(text) : [];
+        if (!cues.length) {
+          text = await Y.fetchText(Y.withFmt(track.baseUrl, null));
+          if (!alive(token)) return null;
+          cues = text ? parseTimedtextBody(text) : [];
+        }
+        return cues.length ? cues : null;
+      },
+
+      hold() {
+        SOURCES.youtube.installHide();
+      },
+
+      ready(handle) {
+        return !!(handle && (handle.body || handle.track));
+      },
+
+      watch(handle) {
+        SOURCES.youtube.installHide();
+      },
+
+      release() {
+        SOURCES.youtube.dropHide();
+        SOURCES.youtube.restoreCc();
+      }
+    },
+
+    /* X keeps its (auto-generated) captions in the HLS playlist of the
+       tweet's video: the public syndication endpoint names the master
+       playlist for a tweet's media, the master lists a subtitle rendition,
+       and that rendition is a .vtt segment whose timestamps are already
+       absolute. The tweet a <video> belongs to comes from its article
+       element, so — unlike YouTube — no page-world bridge is needed. The
+       trade-off: syndication only knows public tweets, so protected, DM and
+       broadcast videos simply report that no English captions were found. */
+    x: {
+      hideEl: null,
+
+      tweetId(video) {
+        return xTweetId(video);
+      },
+
+      async fetchText(url) {
+        try {
+          const reply = await chrome.runtime.sendMessage({ type: 'fetchCaption', url });
+          if (reply && reply.ok && typeof reply.text === 'string' && reply.text.trim()) {
+            return reply.text;
+          }
+          if (reply && !reply.ok) log('x fetch', reply.error);
+        } catch (e) {
+          log('x fetch', String((e && e.message) || e));
+        }
+        return null;
+      },
+
+      // Which of the tweet's video media is this element showing? Duration
+      // is the strongest signal (a grid/modal player reports it once
+      // metadata loads); the element's index inside its article is the
+      // fallback, then simply the first video media.
+      videoMedia(list) {
+        return (Array.isArray(list) ? list : []).filter(
+          (m) => m && m.video_info && Array.isArray(m.video_info.variants)
+        );
+      },
+
+      pickMedia(list, video) {
+        const vids = SOURCES.x.videoMedia(list);
+        if (!vids.length) return null;
+        const dur = video && Number(video.duration);
+        if (Number.isFinite(dur) && dur > 0) {
+          let best = null, bestDiff = Infinity;
+          for (const m of vids) {
+            const d = Number(m.video_info.duration_millis || 0) / 1000;
+            const diff = Math.abs(d - dur);
+            if (d > 0 && diff < bestDiff) { best = m; bestDiff = diff; }
+          }
+          if (best && bestDiff <= 2.5) return best;
+        }
+        try {
+          const art = video.closest && video.closest('article');
+          if (art) {
+            const idx = Array.prototype.indexOf.call(art.querySelectorAll('video'), video);
+            if (idx >= 0 && vids[idx]) return vids[idx];
+          }
+        } catch (e) {}
+        return vids[0];
+      },
+
+      installHide() {
+        const X = SOURCES.x;
+        if (X.hideEl && X.hideEl.isConnected) return;
+        let el = document.getElementById('tr-sub-x-hide');
+        if (!el) {
+          el = document.createElement('style');
+          el.id = 'tr-sub-x-hide';
+          // X's player renders caption text into a Shaka text container when
+          // one is present; hiding it stops the native captions doubling
+          // ours. (Selector unverified against a logged-in player — if it
+          // matches nothing the rule is simply inert.)
+          el.textContent = '.shaka-text-container{display:none!important}';
+        }
+        (document.head || document.documentElement).appendChild(el);
+        X.hideEl = el;
+      },
+
+      dropHide() {
+        const X = SOURCES.x;
+        try { if (X.hideEl) X.hideEl.remove(); } catch (e) {}
+        X.hideEl = null;
+      },
+
+      // Muted autoplay previews scroll through the feed constantly; spending
+      // a translation on each glanced-at video would waste the quota. Attach
+      // only to a video on a status/modal page (opened on purpose, often
+      // watched muted — X captions are built for exactly that) or one the
+      // viewer unmuted; it must also be on screen, not a recycled article
+      // waiting below the fold.
+      candidate(video) {
+        const onStatusPage = /\/status\/\d+/.test(location.pathname);
+        if (video.muted && !onStatusPage) return false;
+        if (!SOURCES.x.tweetId(video)) return false;
+        const r = video.getBoundingClientRect();
+        if (r.width * r.height <= 10000) return false;
+        return r.bottom > 0 && r.top < window.innerHeight &&
+               r.right > 0 && r.left < window.innerWidth;
+      },
+
+      async acquire(video, token, alive) {
+        const X = SOURCES.x;
+        const tweetId = X.tweetId(video);
+        if (!tweetId) return null;
+        // The syndication endpoint is the public embed view of a tweet; it
+        // answers with the tweet's media (master HLS variant included) and
+        // needs no session — which is also why it cannot see protected
+        // tweets. A token parameter is required but its value is ignored.
+        const url = 'https://cdn.syndication.twimg.com/tweet-result?id=' +
+          encodeURIComponent(tweetId) + '&lang=en&token=a';
+        const t0 = Date.now();
+        while (alive(token)) {
+          const text = await X.fetchText(url);
+          if (!alive(token)) return null;
+          if (text) {
+            let data = null;
+            try { data = JSON.parse(text); } catch (e) {}
+            if (data) {
+              // The endpoint answered; its media list is authoritative, so
+              // no retry can conjure a master playlist it did not return.
+              const media = X.pickMedia(data.mediaDetails, video);
+              if (!media) return null;
+              // Keep every media's master, picked one first: in a grid or
+              // quoted tweet the duration/index guess can land on a media
+              // without captions, and cues() then falls through to the next.
+              const ordered = [media].concat(
+                X.videoMedia(data.mediaDetails).filter((m) => m !== media)
+              );
+              const masters = [];
+              for (const m of ordered) {
+                const v = (m.video_info.variants || []).find(
+                  (x) => /mpegurl/i.test(x.content_type || '') && x.url
+                );
+                if (v) masters.push(v.url);
+              }
+              if (!masters.length) return null;
+              log('x masters', masters.length, 'tweet', tweetId);
+              // Resolve the subtitle rendition now: "master exists but has
+              // no English track" is a definitive no-captions answer (plenty
+              // of videos simply have none), and the core can only say
+              // "no English captions" when acquire returns null. A master
+              // that fails to download is transient and keeps polling.
+              let fetchedAny = false;
+              for (const masterUrl of masters) {
+                if (!alive(token)) return null;
+                const masterText = await X.fetchText(masterUrl);
+                if (!alive(token)) return null;
+                if (!masterText) continue;
+                fetchedAny = true;
+                const track = pickHlsTrack(parseHlsMaster(masterText, masterUrl));
+                if (track) {
+                  log('x english track', track.language || track.name);
+                  return { masterUrl, masterUrls: masters, trackUri: track.uri };
+                }
+                log('x master has no english track', masterUrl.slice(0, 80));
+              }
+              if (fetchedAny) return null;
+              // fall through to the polling retry below
+            }
+          }
+          if (Date.now() - t0 > 20000) return null;
+          await sleep(1500);
+        }
+        return null;
+      },
+
+      segmentCues(text, offset) {
+        // X prefixes the transcript with this marker inside the first cue.
+        const clean = String(text || '').replace(/\(Captions are auto-generated\)\s*\n?/g, '');
+        const trimmed = clean.trim();
+        let cues = trimmed.charAt(0) === '<' ? parseTtml(clean) : parseVtt(clean);
+        // Single-segment renditions carry absolute times; multi-segment ones
+        // may restart near zero, in which case shift by the playlist offset.
+        if (offset > 0 && cues.length && cues[0].s < offset - 1) {
+          cues = cues.map((c) => ({ s: c.s + offset, e: c.e + offset, en: c.en, flat: c.flat }));
+        }
+        return cues.filter((c) => c.flat);
+      },
+
+      // Fetch one subtitle rendition (media playlist of .vtt segments, or a
+      // direct caption file) and assemble its cues. Sets lastError on the
+      // failure paths so the overlay chip can name the broken step.
+      async cuesFromTrack(trackUri, token, alive) {
+        const X = SOURCES.x;
+        let segments;
+        if (/\.(vtt|srt|ttml)($|\?)/i.test(trackUri) || trackUri.indexOf('/subtitles/') !== -1) {
+          segments = [{ uri: trackUri, dur: 0 }];
+        } else {
+          const listText = await X.fetchText(trackUri);
+          if (!alive(token)) return null;
+          if (!listText) {
+            log('x subs playlist fetch failed', trackUri.slice(0, 100));
+            X.lastError = 'altyazı listesi alınamadı';
+            return null;
+          }
+          segments = parseHlsMediaPlaylist(listText, trackUri);
+          if (!segments.length) {
+            log('x subs playlist has no segments', trackUri.slice(0, 100));
+            X.lastError = 'segment listesi boş';
+            return null;
+          }
+        }
+
+        const out = [];
+        let offset = 0;
+        let failedSegs = 0;
+        for (const seg of segments.slice(0, 1000)) {
+          if (!alive(token)) return null;
+          const text = await X.fetchText(seg.uri);
+          if (text) {
+            for (const c of X.segmentCues(text, offset)) out.push(c);
+          } else {
+            failedSegs++;
+          }
+          offset += seg.dur || 0;
+        }
+        log('x cues from track', out.length, 'failed segs', failedSegs, 'of', segments.length);
+        if (!out.length) {
+          X.lastError = 'segmentlerden satır çıkmadı (' + segments.length + ' segment)';
+          return null;
+        }
+        return out.sort((a, b) => a.s - b.s);
+      },
+
+      async cues(handle, token, alive) {
+        const X = SOURCES.x;
+        X.lastError = '';
+        if (handle && handle.trackUri) {
+          const fromTrack = await X.cuesFromTrack(handle.trackUri, token, alive);
+          return fromTrack && fromTrack.length ? fromTrack : null;
+        }
+        const masters = handle && handle.masterUrls && handle.masterUrls.length
+          ? handle.masterUrls
+          : (handle && handle.masterUrl ? [handle.masterUrl] : []);
+        if (!masters.length) return null;
+
+        for (const masterUrl of masters) {
+          if (!alive(token)) return null;
+          const masterText = await X.fetchText(masterUrl);
+          if (!alive(token)) return null;
+          if (!masterText) {
+            log('x master fetch failed', masterUrl.slice(0, 100));
+            X.lastError = 'master alınamadı';
+            continue;
+          }
+          const allTracks = parseHlsMaster(masterText, masterUrl);
+          const track = pickHlsTrack(allTracks);
+          if (!track) {
+            const langs = allTracks.map((t) => t.language || t.name).filter(Boolean);
+            log('x master has no english track', langs);
+            X.lastError = 'İngilizce track yok' + (langs.length ? ' (' + langs.join(', ') + ')' : '');
+            continue;
+          }
+
+          const fromTrack = await X.cuesFromTrack(track.uri, token, alive);
+          if (!alive(token)) return null;
+          if (fromTrack && fromTrack.length) return fromTrack;
+        }
+        return null;
+      },
+
+      hold() {},
+      ready(handle) {
+        return !!(handle && (handle.trackUri || handle.masterUrl));
+      },
+      watch() {
+        SOURCES.x.installHide();
+      },
+      release() {
+        SOURCES.x.dropHide();
+      }
     }
   };
 
   const source = SOURCES[SITE.source];
+
+  // youtube-main.js (MAIN world) hands the player response and the player's
+  // own timedtext body over through DOM events; they only exist on YouTube
+  // pages, so the listeners are registered for that source alone.
+  if (SITE.source === 'youtube') {
+    const Y = SOURCES.youtube;
+    document.addEventListener('trsub:caption-tracks', (e) => {
+      const d = e && e.detail;
+      if (!d || !d.videoId || !Array.isArray(d.tracks)) return;
+      const tracks = d.tracks.filter((t) => t && t.baseUrl).map((t) => Y.normalizeTrack(t));
+      if (tracks.length) Y.tracksByVideo[d.videoId] = tracks;
+    });
+    document.addEventListener('trsub:timedtext', (e) => {
+      const d = e && e.detail;
+      if (!d || !d.videoId || !d.body) return;
+      Y.timedByVideo[d.videoId] = {
+        body: String(d.body),
+        url: String(d.url || ''),
+        lang: String(d.lang || ''),
+        tlang: String(d.tlang || '')
+      };
+    });
+    // The bridge may have captured both before this script loaded.
+    Y.askMain(ytVideoId());
+  }
 
   /* ------------------------------------------------------------- overlay */
 
   let st = null;
 
   function buildOverlay(video) {
-    const host = video.parentElement;
+    const host = SITE.host ? SITE.host(video) : video.parentElement;
     if (!host) return null;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
 
@@ -642,7 +1492,8 @@
       token, video, ui: null, handle: null,
       cues: [], fa: [], lastIndex: -1, offs: [], port: null, keepAlive: null,
       totalBatches: 0, reconnects: 0, retries: retries || 0,
-      srcKey: video.currentSrc || '', path: location.pathname
+      srcKey: video.currentSrc || '',
+      path: SITE.pathKey ? SITE.pathKey() : location.pathname
     };
 
     st.ui = buildOverlay(video);
@@ -658,10 +1509,17 @@
     }
     st.handle = handle;
 
+    // The watchdog must not tear down an attach whose cue harvest is still
+    // in flight: sources that fetch sequentially (X: master → playlist →
+    // segments) routinely take longer than the watchdog's 1 s tick, and a
+    // mid-flight detach would abort them via the token check forever.
+    st.cueLoading = true;
     const cues = await source.cues(handle, token, alive);
     if (!alive(token)) return;
+    st.cueLoading = false;
     if (!cues || !cues.length) {
-      setChip('Bu videonun altyazısı yüklenemedi', 'warn');
+      setChip('Bu videonun altyazısı yüklenemedi' +
+        (source.lastError ? ' — ' + source.lastError : ''), 'warn');
       return;
     }
 
@@ -704,8 +1562,9 @@
     const src = v.currentSrc || '';
     if (st && st.video === v && !st.srcKey && src) st.srcKey = src;   // src filled in late, not a new video
 
-    if (!st || st.video !== v || st.path !== location.pathname ||
-        (st.srcKey && src && st.srcKey !== src)) {
+    if (!st || st.video !== v ||
+        st.path !== (SITE.pathKey ? SITE.pathKey() : location.pathname) ||
+        (!SITE.ignoreSrc && st.srcKey && src && st.srcKey !== src)) {
       attach(v);
     } else if (st.ui && !st.ui.root.isConnected) {
       // the page threw the overlay away — rebuild it
@@ -713,7 +1572,7 @@
     } else {
       source.hold(st.handle);
       // if the cues never arrived (the track was disabled mid-flight), try again
-      if (st.handle && !st.cues.length && st.retries < 3 && source.ready(st.handle)) {
+      if (st.handle && !st.cues.length && !st.cueLoading && st.retries < 3 && source.ready(st.handle)) {
         attach(v, st.retries + 1);
       }
     }

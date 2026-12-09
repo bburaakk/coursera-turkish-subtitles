@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Canlı Türkçe Altyazı",
-  "version": "1.4.0",
-  "description": "Coursera, Udemy ve Vimeo videolarına yapay zekâ ile canlı Türkçe altyazı ekler.",
+  "version": "1.6.0",
+  "description": "Coursera, Udemy, Vimeo, YouTube ve X videolarına yapay zekâ ile canlı Türkçe altyazı ekler.",
   "permissions": [
     "storage"
   ],
@@ -12,7 +12,15 @@
     "https://*.coursera.org/*",
     "https://*.vimeo.com/*",
     "https://*.udemy.com/*",
-    "https://*.udemycdn.com/*"
+    "https://*.udemycdn.com/*",
+    "https://www.youtube.com/*",
+    "https://*.youtube.com/*",
+    "https://www.youtube-nocookie.com/*",
+    "https://x.com/*",
+    "https://*.x.com/*",
+    "https://twitter.com/*",
+    "https://cdn.syndication.twimg.com/*",
+    "https://video.twimg.com/*"
   ],
   "background": {
     "service_worker": "background.js"
@@ -34,6 +42,27 @@
     },
     {
       "matches": ["https://udemy.com/*", "https://*.udemy.com/*"],
+      "js": ["content.js"],
+      "css": ["overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*", "https://www.youtube-nocookie.com/*"],
+      "js": ["content.js"],
+      "css": ["overlay.css"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*", "https://www.youtube-nocookie.com/*"],
+      "js": ["youtube-main.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
       "js": ["content.js"],
       "css": ["overlay.css"],
       "run_at": "document_idle",

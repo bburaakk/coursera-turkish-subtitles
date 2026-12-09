@@ -38,7 +38,9 @@ const MODEL_DEFAULTS = {
 const SITE_DEFAULTS = {
   coursera: { bottomOffset: 72 },
   vimeo: { bottomOffset: 64 },
-  udemy: { bottomOffset: 64 }
+  udemy: { bottomOffset: 64 },
+  youtube: { bottomOffset: 80 },
+  x: { bottomOffset: 64 }
 };
 
 const APPEARANCE_DEFAULTS = {
@@ -218,7 +220,7 @@ async function load() {
     line.querySelector('b').textContent = site.label;
   } else {
     line.className = 'siteline off';
-    line.innerHTML = '<b>Bu sayfa desteklenmiyor.</b> Şu an Coursera, Udemy ve Vimeo. Çeviri ayarlarını buradan değiştirebilirsiniz.';
+    line.innerHTML = '<b>Bu sayfa desteklenmiyor.</b> Şu an Coursera, Udemy, Vimeo, YouTube ve X. Çeviri ayarlarını buradan değiştirebilirsiniz.';
     $('appearance').classList.add('dim');
   }
 

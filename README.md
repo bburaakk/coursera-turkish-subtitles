@@ -1,8 +1,8 @@
 # Canlı Türkçe Altyazı
 
-Coursera, Udemy ve Vimeo videolarındaki İngilizce altyazıyı anında Türkçeye
-çeviren ve iki dilli olarak (üstte Türkçe, altında orijinal İngilizce) doğrudan
-oynatıcının üzerinde gösteren bir Chrome eklentisi.
+Coursera, Udemy, Vimeo, YouTube ve X videolarındaki İngilizce altyazıyı anında
+Türkçeye çeviren ve iki dilli olarak (üstte Türkçe, altında orijinal İngilizce)
+doğrudan oynatıcının üzerinde gösteren bir Chrome eklentisi.
 
 > Bu proje, [manii-stack/coursera-persian-subtitles](https://github.com/manii-stack/coursera-persian-subtitles)
 > projesinin Türkçe uyarlamasıdır.
@@ -15,6 +15,8 @@ oynatıcının üzerinde gösteren bir Chrome eklentisi.
 | Coursera | `video.textTracks` | test edildi |
 | Vimeo | `video.textTracks` | vimeo.com video sayfasında test edildi |
 | Udemy | Ders API'si (`asset.captions` → VTT) | eklendi, Udemy hesabıyla test edilmedi |
+| YouTube | Oyuncunun kendi timedtext isteği (MAIN world köprüsü) / caption track | eklendi, canlı tarayıcıda doğrulanmadı |
+| X | Syndication endpoint'i → HLS master playlist → altyazı VTT'si | eklendi, canlı tarayıcıda doğrulanmadı |
 
 Eklenti hangi sitede çalıştığını kendisi algılar, o sitenin altyazı kaynağını
 kullanır ve görünüm ayarlarını yine o siteye özel uygular.
@@ -44,6 +46,22 @@ seçer (eğitmenin yüklediği iz, otomatik olana tercih edilir) ve VTT dosyası
 indirir. VTT dosyaları Udemy CDN'inde, sayfadan farklı bir origin'de olduğu
 için indirme işini host iznine sahip service worker yapar.
 
+YouTube'da `video.textTracks` boştur; oyuncu altyazıyı DOM ile çizer ve kendi
+timedtext isteği oyuncunun ürettiği bir token taşır — bu adresi eklentiden
+tekrar istemek boş gövde döndürür. Bu yüzden YouTube kaynağı sayfa dünyasındaki
+bir köprüyle (`youtube-main.js`, MAIN world) çalışır: köprü oyuncunun player
+yanıtından caption track listesini ve oyuncunun zaten çektiği timedtext
+gövdesini yakalayıp içerik script'ine iletir; gerekirse CC düğmesi bir kez
+açılarak aynı akış tetiklenir. YouTube'un kendi altyazı penceresi katman
+aktifken gizlenir.
+
+X'te videolar HLS ile oynar ve otomatik altyazılar master playlist'in bir
+rendition'ıdır. X kaynağı, `<video>` öğesinin ait olduğu tweet'i makale
+öğesinden bulur, herkese açık syndication endpoint'inden o tweet'in master
+playlist'ini alır, içinden İngilizce altyazı rendition'ını seçer ve VTT
+segmentlerini indirir (zamanlar segmentlerde zaten mutlaktır). Sayfa köprüsü
+gerekmez; indirme işini yine service worker yapar.
+
 Çeviri iki sağlayıcıdan biriyle yapılır; popup'tan seçilir:
 
 | Sağlayıcı | Varsayılan model | Not |
@@ -53,9 +71,11 @@ için indirme işini host iznine sahip service worker yapar.
 
 Ortak çeviri akışı:
 
-- Tüm altyazı satır satır değil, gruplar hâlinde gönderilir (Gemini'de 40,
-  OpenRouter'da 20 satır); böylece birden fazla altyazıya bölünmüş cümleler
-  doğru çevrilir ve OpenRouter'da uzun grupların takılması önlenir.
+- Tüm altyazı satır satır değil, 40'ar satırlık gruplar hâlinde gönderilir;
+  böylece birden fazla altyazıya bölünmüş cümleler doğru çevrilir ve her
+  istekte yeniden gönderilen sistem prompt'u yarı yarıya daha az ödenir.
+  Yanıt büyüklüğü de gruptaki satır sayısına göre sınırlanır (satır başına
+  64 token tavan); model sapıtırsa tek grubun yakabileceği token sınırlı kalır.
 - Her grubun önündeki üç satır bağlam olarak gönderilir (çevrilmez).
 - Gemini'de çıktı `responseSchema` ile string dizisine zorlanır; OpenRouter'da
   modelden JSON dizisi istenir ve yanıt savunmalı biçimde ayrıştırılır. Böylece
@@ -139,8 +159,14 @@ seçimin, yazı tipi yoksa metnin bozulmaması için bir yedek zinciri vardır.
 
 - İngilizce altyazısı olmayan video çevrilmez; «Bu videoda İngilizce altyazı
   yok» mesajı gösterilir.
-- YouTube bu mekanizmayla çalışmaz: orada `video.textTracks` boştur ve altyazı
-  DOM ile çizilir. Eklemek ayrı bir bağdaştırıcı gerektirir.
+- YouTube'da eklenti CC'yi kendiliğinden açabilir ve kendi altyazı penceresini
+  gizler; eklenti kapatılınca CC eski hâline döner. İngilizce izi olmayan
+  videoda (yalnızca başka dilde otomatik altyazı varsa) çeviri yapılmaz.
+- X'te syndication yalnızca herkese açık tweet'leri bildiği için korumalı
+  hesapların, DM'lerin ve canlı yayınların (broadcast) videoları çevrilmez.
+  Akışta sessiz autoplay önizlemelere çeviri harcanmaz; bir videonun katmanı
+  ancak tweet sayfası/modal görünümdeyken ya da ses açıldığında bağlanır.
+  X'in kendi CC'si açıksa altyazı iki kez görünebilir.
 - Udemy'de ders API'sine erişmek için tarayıcıda oturum açmış ve kursa kayıtlı
   olmak gerekir; aksi halde altyazı listesi gelmez ve «Bu videoda İngilizce
   altyazı yok» mesajı görünür.
@@ -149,8 +175,8 @@ seçimin, yazı tipi yoksa metnin bozulmaması için bir yedek zinciri vardır.
 - Google AI ücretsiz kotasının hız sınırı vardır. Sınıra takılırsanız videonun
   üzerinde hata mesajı çıkar ve eklenti bir süre sonra yeniden dener.
 - OpenRouter'ın `:free` modellerinde günlük istek sınırı vardır (kredi
-  yüklenmemiş hesaplarda 50 istek/gün). 20 satırlık gruplarla bu, günde yaklaşık
-  1-1,5 saatlik videoya denk gelir. Ücretli DeepSeek modellerinde bu sınır yoktur.
+  yüklenmemiş hesaplarda 50 istek/gün). 40 satırlık gruplarla bu, günde yaklaşık
+  2-3 saatlik videoya denk gelir. Ücretli DeepSeek modellerinde bu sınır yoktur.
 - OpenRouter ücretsiz modellerinde gizlilik ayarlarına dikkat edin; bazı
   modellerde girdilerin eğitim için kullanılmasına izin vermeniz gerekebilir.
 
@@ -173,7 +199,8 @@ kayıt yazın. Çekirdek değişmez.
 | Dosya | Rolü |
 |---|---|
 | `content.js` | Site algılama, altyazı kaynağı bağdaştırıcısı, katman, senkronizasyon |
-| `background.js` | Gemini/OpenRouter çağrıları, gruplama, önbellek, yeniden deneme, Udemy CDN'inden VTT indirme |
+| `youtube-main.js` | YouTube'da MAIN world köprüsü: player yanıtı ve timedtext gövdesini içerik script'ine iletir |
+| `background.js` | Gemini/OpenRouter çağrıları, gruplama, önbellek, yeniden deneme, Udemy/YouTube/X altyazı indirme |
 | `overlay.css` | Altyazı görünümü |
 | `popup.html/js` | Sağlayıcı, anahtar, model ve görünüm ayarları |
 
@@ -192,14 +219,20 @@ Türkçe uyarlama: [bburaakk](https://github.com/bburaakk)
 
 ## In English
 
-A Chrome extension that adds live Turkish subtitles to Coursera, Udemy and
-Vimeo videos. On Coursera and Vimeo it reads the site's own English caption
-track from the `<video>` element (`video.textTracks`, held in `hidden` mode).
-Udemy does not expose its captions there, so for Udemy the extension reads the
-lecture API's `asset.captions` list, picks the English track, and downloads its
-VTT file through the service worker (the CDN is a different origin). In every
-case it translates the cues and draws a bilingual overlay on the player —
-Turkish on top, the original English underneath.
+A Chrome extension that adds live Turkish subtitles to Coursera, Udemy,
+Vimeo, YouTube and X videos. On Coursera and Vimeo it reads the site's own
+English caption track from the `<video>` element (`video.textTracks`, held
+in `hidden` mode). Udemy does not expose its captions there, so for Udemy
+the extension reads the lecture API's `asset.captions` list, picks the
+English track, and downloads its VTT file through the service worker (the
+CDN is a different origin). YouTube draws captions itself and its timedtext
+requests carry a player-generated token, so a MAIN-world bridge
+(`youtube-main.js`) hands the player's own caption fetch to the content
+script. X videos are HLS: the extension resolves the tweet's master
+playlist through the public syndication endpoint and downloads the
+subtitle rendition's VTT segments — public tweets only. In every case it
+translates the cues and draws a bilingual overlay on the player — Turkish
+on top, the original English underneath.
 
 Translation runs through either **OpenRouter** (default:
 `deepseek/deepseek-v4.1-flash-1017`, plus free Nemotron models) or **Google AI
